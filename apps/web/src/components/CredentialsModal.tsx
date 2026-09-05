@@ -56,8 +56,8 @@ export function CredentialsModal({ onClose, onConnected }: Props) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-void/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-md animate-rise rounded-2xl border border-line bg-void-800 p-6 shadow-panel">
+    <div className="fixed inset-0 z-50 grid place-items-center bg-charcoal/80 p-4 backdrop-blur-sm">
+      <div className="w-full max-w-md animate-rise rounded-2xl border border-line bg-charcoal-800 p-6 shadow-panel">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="font-display text-lg font-semibold text-ink">
             Connect a venue
@@ -88,7 +88,7 @@ export function CredentialsModal({ onClose, onConnected }: Props) {
               className={clsx(
                 "rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
                 tab === t.v
-                  ? "bg-void-600 text-gold"
+                  ? "bg-charcoal-600 text-blue"
                   : "text-ink-faint hover:text-ink-dim",
               )}
             >
@@ -101,7 +101,7 @@ export function CredentialsModal({ onClose, onConnected }: Props) {
           <>
             <p className="mb-5 text-2xs leading-relaxed text-ink-dim">
               Run the full market-making engine against a{" "}
-              <span className="text-gold">local synthetic order book</span> — no
+              <span className="text-blue">local synthetic order book</span> — no
               key, no funds. Fills are simulated but the strategy, safety rails,
               and metrics are identical to live. Uses real Ondo market
               increments and fees.
@@ -116,7 +116,7 @@ export function CredentialsModal({ onClose, onConnected }: Props) {
               disabled={busy}
               className={clsx(
                 "w-full rounded-lg px-4 py-3 font-display text-sm font-semibold transition-all",
-                "bg-gold text-void shadow-glow-gold hover:bg-gold-deep",
+                "bg-blue text-white shadow-glow-blue hover:bg-blue-deep",
                 "disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none",
               )}
             >
@@ -141,9 +141,9 @@ export function CredentialsModal({ onClose, onConnected }: Props) {
                     "rounded-lg border px-3 py-2 text-sm font-medium transition-all",
                     env === e
                       ? e === "production"
-                        ? "border-ask/70 bg-void-700 text-ask shadow-glow-ask"
-                        : "border-bid/70 bg-void-700 text-bid shadow-glow-bid"
-                      : "border-line bg-void-800 text-ink-dim hover:border-ink-faint",
+                        ? "border-rose/70 bg-charcoal-700 text-rose shadow-glow-ask"
+                        : "border-bid/70 bg-charcoal-700 text-mint shadow-glow-bid"
+                      : "border-line bg-charcoal-800 text-ink-dim hover:border-ink-faint",
                   )}
                 >
                   {e === "sandbox" ? "Sandbox" : "Production"}
@@ -151,7 +151,7 @@ export function CredentialsModal({ onClose, onConnected }: Props) {
               ))}
             </div>
             {env === "production" && (
-              <p className="mb-4 rounded-lg border border-ask/40 bg-ask/10 px-3 py-2 text-2xs text-ask">
+              <p className="mb-4 rounded-lg border border-rose/40 bg-rose/10 px-3 py-2 text-2xs text-rose">
                 Production uses real funds. Only connect a key you trust here.
               </p>
             )}
@@ -164,7 +164,7 @@ export function CredentialsModal({ onClose, onConnected }: Props) {
               onChange={(e) => setId(e.target.value)}
               spellCheck={false}
               autoComplete="off"
-              className="mb-3 w-full rounded-lg border border-line bg-void-700 px-3 py-2.5 font-mono text-sm text-ink focus:border-gold/60 focus:outline-none"
+              className="mb-3 w-full rounded-lg border border-line bg-charcoal-700 px-3 py-2.5 font-mono text-sm text-ink focus:border-blue/60 focus:outline-none"
             />
 
             <label className="mb-1 block text-2xs uppercase tracking-wider text-ink-faint">
@@ -176,7 +176,7 @@ export function CredentialsModal({ onClose, onConnected }: Props) {
               onChange={(e) => setSecret(e.target.value)}
               spellCheck={false}
               autoComplete="off"
-              className="mb-4 w-full rounded-lg border border-line bg-void-700 px-3 py-2.5 font-mono text-sm text-ink focus:border-gold/60 focus:outline-none"
+              className="mb-4 w-full rounded-lg border border-line bg-charcoal-700 px-3 py-2.5 font-mono text-sm text-ink focus:border-blue/60 focus:outline-none"
             />
 
             {error && (
@@ -190,7 +190,7 @@ export function CredentialsModal({ onClose, onConnected }: Props) {
               disabled={busy || !apiKeyId || !apiSecret}
               className={clsx(
                 "w-full rounded-lg px-4 py-3 font-display text-sm font-semibold transition-all",
-                "bg-gold text-void shadow-glow-gold hover:bg-gold-deep",
+                "bg-blue text-white shadow-glow-blue hover:bg-blue-deep",
                 "disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none",
               )}
             >

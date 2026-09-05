@@ -1,63 +1,64 @@
 import type { Config } from "tailwindcss";
 
 /**
- * Charmonium design tokens. The name is the J/ψ "charmonium" meson — a charm
- * quark bound to its antiquark, a neutral two-sided bound state. The palette
- * encodes that duality: bid/long = cyan (particle), ask/short = magenta
- * (antiparticle), with a single warm resonance-gold accent for primary action.
+ * Charmonium ops desk — dark navy/black + restrained electric blue.
+ * Bid/ask stay mint/rose for readability; primary CTA is blue (not gold).
  */
 const config: Config = {
   content: ["./src/**/*.{ts,tsx}"],
   theme: {
     extend: {
       colors: {
-        // detector void — not pure black
-        void: {
-          DEFAULT: "#0A0E1A",
-          800: "#0E1424",
-          700: "#141B30",
-          600: "#1C2440",
+        charcoal: {
+          DEFAULT: "#06080F",
+          900: "#0A0E18",
+          800: "#101624",
+          700: "#171E2E",
+          600: "#1E2740",
         },
-        line: "#232C48",
+        line: "#243052",
         ink: {
-          DEFAULT: "#EAF0FF",
-          dim: "#8C97B8",
-          faint: "#5A6688",
+          DEFAULT: "#E6ECF8",
+          dim: "#8B97B2",
+          faint: "#5A6785",
         },
-        // the two sides
-        bid: { DEFAULT: "#3DE1C5", glow: "#3DE1C5" },
-        ask: { DEFAULT: "#FB6A9E", glow: "#FB6A9E" },
-        // resonance accent — primary action + headline readout
-        gold: { DEFAULT: "#F6C453", deep: "#D9A62E" },
-        warn: "#F6C453",
-        danger: "#FB6A9E",
+        blue: { DEFAULT: "#3B82F6", deep: "#2563EB", glow: "#3B82F6" },
+        mint: { DEFAULT: "#34D399", dim: "#10B981", glow: "#34D399" },
+        amber: { DEFAULT: "#F59E0B", deep: "#D97706", glow: "#F59E0B" },
+        rose: { DEFAULT: "#FB7185", glow: "#FB7185" },
+        bid: { DEFAULT: "#34D399", glow: "#34D399" },
+        ask: { DEFAULT: "#FB7185", glow: "#FB7185" },
+        warn: "#F59E0B",
+        danger: "#FB7185",
       },
       fontFamily: {
-        display: ["var(--font-display)", "system-ui", "sans-serif"],
+        sans: ["var(--font-sans)", "system-ui", "sans-serif"],
+        display: ["var(--font-sans)", "system-ui", "sans-serif"],
         mono: ["var(--font-mono)", "ui-monospace", "monospace"],
       },
       fontSize: {
         "2xs": ["0.6875rem", { lineHeight: "1rem", letterSpacing: "0.04em" }],
       },
       boxShadow: {
-        "glow-bid": "0 0 24px -6px rgba(61,225,197,0.5)",
-        "glow-ask": "0 0 24px -6px rgba(251,106,158,0.5)",
-        "glow-gold": "0 0 32px -8px rgba(246,196,83,0.55)",
-        panel: "0 1px 0 0 rgba(255,255,255,0.04) inset, 0 8px 40px -12px rgba(0,0,0,0.6)",
+        "glow-blue": "0 0 22px -8px rgba(59,130,246,0.55)",
+        "glow-mint": "0 0 18px -6px rgba(52,211,153,0.45)",
+        "glow-amber": "0 0 18px -6px rgba(245,158,11,0.45)",
+        "glow-rose": "0 0 18px -6px rgba(251,113,133,0.45)",
+        panel: "0 1px 0 0 rgba(255,255,255,0.03) inset, 0 8px 32px -16px rgba(0,0,0,0.75)",
       },
       keyframes: {
         "pulse-soft": {
           "0%,100%": { opacity: "1" },
           "50%": { opacity: "0.55" },
         },
-        "rise": {
-          from: { opacity: "0", transform: "translateY(6px)" },
+        rise: {
+          from: { opacity: "0", transform: "translateY(4px)" },
           to: { opacity: "1", transform: "translateY(0)" },
         },
       },
       animation: {
         "pulse-soft": "pulse-soft 2s ease-in-out infinite",
-        rise: "rise 0.4s cubic-bezier(0.16,1,0.3,1) both",
+        rise: "rise 0.35s cubic-bezier(0.16,1,0.3,1) both",
       },
     },
   },

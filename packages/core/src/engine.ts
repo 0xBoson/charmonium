@@ -9,11 +9,12 @@ import type {
   Unsubscribe,
 } from "@charmonium/shared";
 import type { Venue } from "@charmonium/venues";
-import { MODE_PARAMS, BIAS_PARAMS } from "./params.ts";
+import { BIAS_PARAMS, INVENTORY_CAP_FRACTION, resolveModeParams } from "./params.ts";
 import { computeQuotes, referencePrice } from "./quoter.ts";
 import { inventoryState } from "./inventory.ts";
 import { reconcile, type RestingQuote } from "./reconcile.ts";
 import { evaluateRisk } from "./risk.ts";
+import { computeCpmMetrics, roundCpm } from "./cpm.ts";
 
 /**
  * The narrow write port the engine needs. In production this is the server's
@@ -98,7 +99,7 @@ export class BotEngine {
     this.dryLeft = config.dryRunCycles ?? 0;
     this.deps.emit({ type: "started", config });
 
-    const refreshMs = MODE_PARAMS[config.mode].refreshMs;
+    const refreshMs = resolveModeParams(config).refreshMs;
     this.timer = setInterval(() => void this.tick(), refreshMs);
     this.timer.unref?.();
   }
@@ -142,7 +143,14 @@ export class BotEngine {
 
       const deployedNotional = cfg.capital * cfg.leverage;
       const bias = BIAS_PARAMS[cfg.bias];
-      const inv = inventoryState(this.posSize, reference, deployedNotional, bias);
+      const mode = resolveModeParams(cfg);
+      const inv = inventoryState(
+        this.posSize,
+        reference,
+        deployedNotional,
+        bias,
+        cfg.inventoryCapFraction ?? INVENTORY_CAP_FRACTION,
+      );
       const unrealizedPnl =
         this.posSize !== 0 ? (reference - this.posEntry) * this.posSize : 0;
 
@@ -172,7 +180,7 @@ export class BotEngine {
       const desired = computeQuotes({
         reference,
         market: this.deps.market,
-        mode: MODE_PARAMS[cfg.mode],
+        mode,
         bias,
         deployedNotional,
         inventory: inv,
@@ -187,7 +195,10 @@ export class BotEngine {
       }));
 
       const tickSize = Number(this.deps.market.quoteIncrement) || 0.01;
-      const plan = reconcile(desired, resting, { tickSize });
+      const plan = reconcile(desired, resting, {
+        tickSize,
+        priceTolTicks: cfg.requoteTolTicks,
+      });
 
       if (this.dryLeft > 0) {
         this.dryLeft -= 1;
@@ -274,16 +285,22 @@ export class BotEngine {
   }
 
   private emitStats(imbalancePct: number, unrealizedPnl = 0): void {
-    const realizedCPM = this.volume > 0 ? (this.feesTotal / this.volume) * 1_000_000 : 0;
-    const netCost = this.feesTotal - this.realizedPnl - unrealizedPnl;
-    const netCPM = this.volume > 0 ? (netCost / this.volume) * 1_000_000 : 0;
+    const cpm = computeCpmMetrics({
+      volume: this.volume,
+      feesTotal: this.feesTotal,
+      realizedPnl: this.realizedPnl,
+      unrealizedPnl,
+    });
     const makerFraction = this.volume > 0 ? this.makerVolume / this.volume : 1;
     const churnRate = this.placeCount > 0 ? this.cancelCount / this.placeCount : 0;
     this.deps.emit({
       type: "stats",
       volumeGenerated: round2(this.volume),
-      realizedCPM: round2(realizedCPM),
-      netCPM: round2(netCPM),
+      feeCPM: roundCpm(cpm.feeCPM),
+      allInCPM: roundCpm(cpm.allInCPM),
+      // Legacy aliases — same values as feeCPM / allInCPM.
+      realizedCPM: roundCpm(cpm.feeCPM),
+      netCPM: roundCpm(cpm.allInCPM),
       feesTotal: this.feesTotal.toFixed(6),
       realizedPnl: this.realizedPnl.toFixed(6),
       unrealizedPnl: unrealizedPnl.toFixed(6),

@@ -1,4 +1,4 @@
-import type { ExecutionMode, DirectionalBias } from "@charmonium/shared";
+import type { BotConfig, ExecutionMode, DirectionalBias } from "@charmonium/shared";
 
 /**
  * Execution mode -> quoting parameters.
@@ -98,3 +98,18 @@ export const INVENTORY_CAP_FRACTION = 0.5;
 
 /** Net-exposure imbalance (% of deployed) beyond which we flag "unbalanced". */
 export const IMBALANCE_WARN_PCT = 15;
+
+/**
+ * Merge mode defaults with optional per-run Advanced overrides from BotConfig.
+ * Only defined overrides replace the mode preset — Basic mode leaves them unset.
+ */
+export function resolveModeParams(config: BotConfig): ModeParams {
+  const base = MODE_PARAMS[config.mode];
+  return {
+    spreadBps: config.spreadBps ?? base.spreadBps,
+    refreshMs: config.refreshMs ?? base.refreshMs,
+    levels: config.levels ?? base.levels,
+    levelStepBps: base.levelStepBps,
+    targetFillProb: base.targetFillProb,
+  };
+}

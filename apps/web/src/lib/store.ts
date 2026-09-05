@@ -9,6 +9,7 @@ import type {
   DirectionalBias,
   BotConfig,
   BotEvent,
+  ReferencePriceMode,
 } from "@charmonium/shared";
 import type { Balance, Health } from "./api";
 
@@ -30,10 +31,14 @@ interface FillRow {
   ts: number;
 }
 
-/** Live snapshot from the engine's `stats` events — the running-bot dashboard. */
+/** Live snapshot from the engine's `stats` events. */
 export interface BotStats {
   volumeGenerated: number;
+  feeCPM: number;
+  allInCPM: number;
+  /** @deprecated alias of feeCPM */
   realizedCPM: number;
+  /** @deprecated alias of allInCPM */
   netCPM: number;
   feesTotal: number;
   realizedPnl: number;
@@ -44,27 +49,43 @@ export interface BotStats {
   churnRate: number;
 }
 
-/** A transient engine notice (imbalance warning, halt reason). */
 export interface BotNotice {
   message: string;
   recoverable: boolean;
   ts: number;
 }
 
+type SelectPatch = Partial<
+  Pick<
+    AppState,
+    | "market"
+    | "mode"
+    | "bias"
+    | "capital"
+    | "leverage"
+    | "durationHours"
+    | "uiMode"
+    | "venueKind"
+    | "referenceMode"
+    | "dryRunCycles"
+    | "spreadBps"
+    | "levels"
+    | "refreshMs"
+    | "inventoryCapFraction"
+    | "budgetCap"
+    | "stopLossPercent"
+    | "requoteTolTicks"
+  >
+>;
+
 interface AppState {
-  // connection
   health?: Health;
   streamUp: boolean;
-
-  // reference data
   markets: Market[];
   marketsLoaded: boolean;
-
-  // account
   balance?: Balance;
   positions: Position[];
 
-  // Arbital setup selections
   market?: string;
   mode: ExecutionMode;
   bias: DirectionalBias;
@@ -73,7 +94,7 @@ interface AppState {
   durationHours: number;
   uiMode: "basic" | "advanced";
   venueKind: string;
-  referenceMode: import("@charmonium/shared").ReferencePriceMode;
+  referenceMode: ReferencePriceMode;
   dryRunCycles: number;
   spreadBps?: number;
   levels?: number;
@@ -81,31 +102,28 @@ interface AppState {
   inventoryCapFraction?: number;
   budgetCap?: number;
   stopLossPercent?: number;
+  requoteTolTicks?: number;
 
-  // live streams
   books: Record<string, BookTop>;
   fills: FillRow[];
-  orders: Record<string, OpenOrder>; // keyed by orderId, live only
+  orders: Record<string, OpenOrder>;
 
-  // running bot (engine events)
   botRunning: boolean;
   botConfig?: BotConfig;
   botStats?: BotStats;
   botNotice?: BotNotice;
+  botStartedAt?: number;
 
-  // actions
   setHealth: (h: Health) => void;
   setStreamUp: (up: boolean) => void;
   setMarkets: (m: Market[]) => void;
   setAccount: (b: Balance | undefined, p: Position[]) => void;
   setOrders: (o: OpenOrder[]) => void;
-  select: (p: Partial<Pick<AppState,
-    "market" | "mode" | "bias" | "capital" | "leverage" | "durationHours" | "uiMode" | "venueKind" | "referenceMode" | "dryRunCycles" | "spreadBps" | "levels" | "refreshMs" | "inventoryCapFraction" | "budgetCap" | "stopLossPercent">>) => void;
+  select: (p: SelectPatch) => void;
   applyStream: (channel: string, data: unknown) => void;
   applyBotEvent: (e: BotEvent) => void;
 }
 
-/** Order statuses that mean the order is no longer resting. */
 const TERMINAL_ORDER = new Set([
   "canceled",
   "cancelled",
@@ -113,6 +131,11 @@ const TERMINAL_ORDER = new Set([
   "filled",
   "rejected",
 ]);
+
+function num(v: unknown, fallback = 0): number {
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
 
 export const useApp = create<AppState>((set) => ({
   streamUp: false,
@@ -128,6 +151,7 @@ export const useApp = create<AppState>((set) => ({
   venueKind: "paper",
   referenceMode: "mid",
   dryRunCycles: 3,
+  stopLossPercent: 5,
   books: {},
   fills: [],
   orders: {},
@@ -136,9 +160,6 @@ export const useApp = create<AppState>((set) => ({
   setHealth: (health) =>
     set((s) => ({
       health,
-      // Health is authoritative for whether a bot is live (survives a reload
-      // mid-run); the WS `started`/`stopped` events keep it real-time between
-      // polls. Config follows the same source. Stats/notices are WS-only.
       botRunning: health.botRunning ?? s.botRunning,
       botConfig: health.botConfig ?? s.botConfig,
     })),
@@ -147,7 +168,6 @@ export const useApp = create<AppState>((set) => ({
     set((s) => ({
       markets,
       marketsLoaded: true,
-      // Default the selector to the first liquid market once loaded.
       market: s.market ?? markets.find((m) => !m.isClosed)?.symbol ?? markets[0]?.symbol,
     })),
   setAccount: (balance, positions) => set({ balance, positions }),
@@ -165,7 +185,6 @@ export const useApp = create<AppState>((set) => ({
   applyStream: (channel, data) =>
     set((s) => {
       if (channel === "book") {
-        // Raw BookUpdate: bids/asks are [priceStr, sizeStr][], sorted.
         const b = data as {
           market: string;
           bids?: [string, string][];
@@ -190,7 +209,6 @@ export const useApp = create<AppState>((set) => ({
         };
       }
       if (channel === "fills") {
-        // Raw Fill: price/size are strings, side is buy|sell.
         const f = data as {
           market: string;
           side: "buy" | "sell";
@@ -207,10 +225,9 @@ export const useApp = create<AppState>((set) => ({
           isMaker: f.isMaker,
           ts: f.timestamp ?? Date.now(),
         };
-        return { fills: [row, ...s.fills].slice(0, 60) };
+        return { fills: [row, ...s.fills].slice(0, 80) };
       }
       if (channel === "positions") {
-        // Raw Position: size is a signed string.
         const p = data as Position;
         const rest = s.positions.filter((x) => x.market !== p.market);
         return {
@@ -218,9 +235,6 @@ export const useApp = create<AppState>((set) => ({
         };
       }
       if (channel === "orders") {
-        // The server forwards two shapes on this channel: full OpenOrder updates
-        // from the WS stream, and OrderAck objects right after a place call.
-        // Both carry orderId + status; an ack may lack price/size until resting.
         const o = data as Partial<OpenOrder> & {
           orderId?: string;
           status?: string;
@@ -244,29 +258,39 @@ export const useApp = create<AppState>((set) => ({
     set(() => {
       switch (e.type) {
         case "started":
-          return { botRunning: true, botConfig: e.config, botNotice: undefined };
+          return {
+            botRunning: true,
+            botConfig: e.config,
+            botNotice: undefined,
+            botStartedAt: Date.now(),
+            botStats: undefined,
+          };
         case "stopped":
           return {
             botRunning: false,
             botNotice: { message: e.reason, recoverable: true, ts: Date.now() },
           };
-        case "stats":
+        case "stats": {
+          const feeCPM = num(e.feeCPM ?? e.realizedCPM);
+          const allInCPM = num(e.allInCPM ?? e.netCPM);
           return {
             botStats: {
-              volumeGenerated: e.volumeGenerated,
-              realizedCPM: e.realizedCPM,
-              netCPM: e.netCPM,
-              feesTotal: Number(e.feesTotal),
-              realizedPnl: Number(e.realizedPnl),
-              unrealizedPnl: Number(e.unrealizedPnl),
-              openOrders: e.openOrders,
-              inventoryImbalancePct: e.inventoryImbalancePct,
-              makerFraction: e.makerFraction ?? 1,
-              churnRate: e.churnRate ?? 0,
+              volumeGenerated: num(e.volumeGenerated),
+              feeCPM,
+              allInCPM,
+              realizedCPM: feeCPM,
+              netCPM: allInCPM,
+              feesTotal: num(e.feesTotal),
+              realizedPnl: num(e.realizedPnl),
+              unrealizedPnl: num(e.unrealizedPnl),
+              openOrders: num(e.openOrders),
+              inventoryImbalancePct: num(e.inventoryImbalancePct),
+              makerFraction: num(e.makerFraction, 1),
+              churnRate: num(e.churnRate),
             },
           };
+        }
         case "error":
-          // A non-recoverable halt is followed by a `stopped` event.
           return {
             botNotice: {
               message: e.message,
@@ -274,14 +298,12 @@ export const useApp = create<AppState>((set) => ({
               ts: Date.now(),
             },
           };
-        // fill/position arrive on the stream channels, not here.
         default:
           return {};
       }
     }),
 }));
 
-/** Derived: the selected market's live metadata. */
 export function selectedMarket(s: AppState): Market | undefined {
   return s.markets.find((m) => m.symbol === s.market);
 }

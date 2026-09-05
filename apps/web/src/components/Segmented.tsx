@@ -16,10 +16,6 @@ interface Props<T extends string> {
   ariaLabel: string;
 }
 
-/**
- * Segmented control — the core Arbital selector for mode (3) and bias (3).
- * The active segment lights in its tone (cyan bid / magenta ask / gold neutral).
- */
 export function Segmented<T extends string>({
   options,
   value,
@@ -30,23 +26,23 @@ export function Segmented<T extends string>({
     <div
       role="radiogroup"
       aria-label={ariaLabel}
-      className="grid gap-1.5"
+      className="grid gap-1"
       style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0,1fr))` }}
     >
       {options.map((o) => {
         const active = o.value === value;
         const toneRing =
           o.tone === "bid"
-            ? "border-bid/70 shadow-glow-bid"
+            ? "border-mint/70 shadow-glow-mint"
             : o.tone === "ask"
-              ? "border-ask/70 shadow-glow-ask"
-              : "border-gold/70 shadow-glow-gold";
+              ? "border-rose/70 shadow-glow-rose"
+              : "border-blue/70 shadow-glow-blue";
         const toneText =
           o.tone === "bid"
-            ? "text-bid"
+            ? "text-mint"
             : o.tone === "ask"
-              ? "text-ask"
-              : "text-gold";
+              ? "text-rose"
+              : "text-blue";
         return (
           <button
             key={o.value}
@@ -54,23 +50,23 @@ export function Segmented<T extends string>({
             aria-checked={active}
             onClick={() => onChange(o.value)}
             className={clsx(
-              "group rounded-lg border px-3 py-2.5 text-left transition-all duration-200",
-              "focus:outline-none focus-visible:ring-2 focus-visible:ring-gold/60",
+              "rounded border px-2.5 py-2 text-left transition-all duration-150",
+              "focus:outline-none focus-visible:ring-1 focus-visible:ring-blue/50",
               active
-                ? clsx("bg-void-700", toneRing)
-                : "border-line bg-void-800 hover:border-ink-faint hover:bg-void-700",
+                ? clsx("bg-charcoal-700", toneRing)
+                : "border-line bg-charcoal-800 hover:border-ink-faint",
             )}
           >
             <div
               className={clsx(
-                "font-display text-sm font-semibold tracking-wide",
+                "text-xs font-semibold tracking-wide",
                 active ? toneText : "text-ink",
               )}
             >
               {o.label}
             </div>
             {o.hint && (
-              <div className="mt-0.5 text-2xs text-ink-dim">{o.hint}</div>
+              <div className="mt-0.5 text-2xs text-ink-faint">{o.hint}</div>
             )}
           </button>
         );

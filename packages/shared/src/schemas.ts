@@ -166,7 +166,13 @@ export const BotEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("stats"),
     volumeGenerated: z.number(),
+    /** Fees-only CPM ($ / $1M volume). */
+    feeCPM: z.number(),
+    /** All-in CPM: (fees − realized − unrealized) / volume × 1e6. */
+    allInCPM: z.number(),
+    /** @deprecated Alias of feeCPM — kept for older clients. */
     realizedCPM: z.number(),
+    /** @deprecated Alias of allInCPM — kept for older clients. */
     netCPM: z.number(),
     feesTotal: z.string(),
     realizedPnl: z.string(),
@@ -200,7 +206,10 @@ export const EstimateOutputSchema = z.object({
   expectedVolume: z.number(), // USDC — mid of the projected band
   expectedVolumeLow: z.number(), // USDC — low end of the confidence band
   expectedVolumeHigh: z.number(), // USDC — high end of the confidence band
-  estimatedCPM: z.number(), // $/1M
+  /** Pre-trade fee CPM floor ($ / $1M). Compare to live feeCPM, not allInCPM. */
+  estimatedCPM: z.number(),
+  /** Explicit alias of estimatedCPM — fee-only estimate. */
+  estimatedFeeCPM: z.number(),
   turnoverPerHour: z.number(), // x capital
 });
 export type EstimateOutput = z.infer<typeof EstimateOutputSchema>;
@@ -208,8 +217,10 @@ export type EstimateOutput = z.infer<typeof EstimateOutputSchema>;
 export const MetricsSchema = z.object({
   volume: z.number(),
   feesTotal: z.number(),
-  realizedCPM: z.number(),
-  netCPM: z.number(),
+  feeCPM: z.number(),
+  allInCPM: z.number(),
+  realizedCPM: z.number(), // alias of feeCPM
+  netCPM: z.number(), // alias of allInCPM
   unrealizedPnl: z.number(),
   realizedPnl: z.number(),
   makerFraction: z.number(),

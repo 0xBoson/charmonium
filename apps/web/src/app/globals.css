@@ -2,55 +2,28 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  color-scheme: dark;
-}
-
-html,
-body {
-  height: 100%;
-}
+:root { color-scheme: dark; }
+html, body { height: 100%; }
 
 body {
-  @apply bg-void text-ink font-mono antialiased;
-  /* faint detector grid — the atmosphere, kept quiet */
+  @apply bg-charcoal text-ink font-sans antialiased;
   background-image:
-    radial-gradient(circle at 50% -20%, rgba(61, 225, 197, 0.06), transparent 45%),
-    radial-gradient(circle at 85% 10%, rgba(251, 106, 158, 0.05), transparent 40%),
-    linear-gradient(rgba(35, 44, 72, 0.35) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(35, 44, 72, 0.35) 1px, transparent 1px);
-  background-size:
-    100% 100%,
-    100% 100%,
-    44px 44px,
-    44px 44px;
+    radial-gradient(ellipse at 15% -15%, rgba(59, 130, 246, 0.07), transparent 42%),
+    radial-gradient(ellipse at 90% 5%, rgba(52, 211, 153, 0.03), transparent 35%);
   background-attachment: fixed;
 }
 
-/* Tabular numerals everywhere data lives */
 .tnum {
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum";
 }
 
-/* Thin custom scrollbars */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: #232c48 transparent;
-}
-*::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-*::-webkit-scrollbar-thumb {
-  background: #232c48;
-  border-radius: 999px;
-}
+* { scrollbar-width: thin; scrollbar-color: #1e2740 transparent; }
+*::-webkit-scrollbar { width: 6px; height: 6px; }
+*::-webkit-scrollbar-thumb { background: #1e2740; border-radius: 999px; }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  *, *::before, *::after {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;

@@ -207,7 +207,10 @@ describe("BotEngine", () => {
     expect(stats).toBeDefined();
     if (stats?.type === "stats") {
       expect(stats.volumeGenerated).toBeCloseTo(1000, 4);
+      expect(stats.feeCPM).toBeCloseTo(150, 2);
+      expect(stats.allInCPM).toBeCloseTo(150, 2);
       expect(stats.realizedCPM).toBeCloseTo(150, 2);
+      expect(stats.netCPM).toBeCloseTo(150, 2);
     }
     await engine.stop("test");
   });
@@ -256,6 +259,52 @@ describe("BotEngine", () => {
     expect(executor.canceled.flat().length).toBeGreaterThan(0); // flattened on halt
     expect(engine.running).toBe(false);
   });
+
+  it("honors Advanced spread/levels overrides in the live ladder", async () => {
+    const cfg: BotConfig = {
+      ...CONFIG,
+      spreadBps: 20, // wide — easy to spot vs normal 4bps
+      levels: 2,
+      refreshMs: 5_000,
+    };
+    const { venue, executor, engine } = setup(cfg);
+    await engine.start(cfg);
+    venue.pushBook(book(100));
+    await vi.advanceTimersByTimeAsync(REFRESH);
+
+    const reqs = executor.placed[0]!;
+    expect(reqs.filter((r) => r.side === "buy")).toHaveLength(2);
+    expect(reqs.filter((r) => r.side === "sell")).toHaveLength(2);
+    // Innermost bid should be ~20bps below mid (100 * 0.998 = 99.8)
+    const bids = reqs.filter((r) => r.side === "buy").map((r) => Number(r.price));
+    const bestBid = Math.max(...bids);
+    expect(bestBid).toBeLessThanOrEqual(99.8 + 0.15);
+    expect(bestBid).toBeGreaterThanOrEqual(99.8 - 0.15);
+    await engine.stop("test");
+  });
+
+  it("emits allInCPM that includes unrealized inventory PnL", async () => {
+    const { venue, engine, events } = setup();
+    await engine.start(CONFIG);
+    venue.pushBook(book(100));
+    await vi.advanceTimersByTimeAsync(REFRESH);
+
+    // Buy 10 @ 100, fee 0.15 — then mark moves to 101 => unrealized +10
+    venue.pushFill(fill("o1", "buy", 100, 10, 0.15));
+    venue.pushBook(book(101));
+    await vi.advanceTimersByTimeAsync(REFRESH);
+
+    const stats = [...events].reverse().find((e) => e.type === "stats");
+    expect(stats?.type).toBe("stats");
+    if (stats?.type === "stats") {
+      expect(stats.feeCPM).toBeCloseTo(150, 2);
+      // cost = 0.15 - 0 - 10 = -9.85 => allInCPM negative (PnL dominates)
+      expect(stats.allInCPM).toBeLessThan(0);
+      expect(stats.netCPM).toBe(stats.allInCPM);
+    }
+    await engine.stop("test");
+  });
+
 });
 
 function fill(orderId: string, side: "buy" | "sell", price: number, size: number, fee: number): Fill {

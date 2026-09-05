@@ -75,11 +75,13 @@ export function estimate(
     input.makerFeeBps * (1 - takerLeak) + input.takerFeeBps * takerLeak;
   const estimatedCPM = perSideCostBps * 100; // $ per $1,000,000
 
+  const feeCpm = round2(estimatedCPM);
   return {
     expectedVolume: round2(expectedVolume),
     expectedVolumeLow: round2(expectedVolumeLow),
     expectedVolumeHigh: round2(expectedVolumeHigh),
-    estimatedCPM: round2(estimatedCPM),
+    estimatedCPM: feeCpm,
+    estimatedFeeCPM: feeCpm,
     turnoverPerHour: round2(turnoverPerHour),
   };
 }

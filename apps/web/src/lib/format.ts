@@ -10,26 +10,19 @@ export function fmtUsd(n: number, opts?: { compact?: boolean }): string {
   }).format(n);
 }
 
-/**
- * Deterministic compact notation (1_500 → "1.5K", 2_300_000 → "2.3M").
- * Hand-rolled rather than Intl `notation: "compact"` because that formatter
- * differs between the Node SSR runtime and the browser, causing hydration
- * mismatches (e.g. "$1.00K" vs "$1K").
- */
 function compact(n: number): string {
   const abs = Math.abs(n);
   const sign = n < 0 ? "-" : "";
   const unit =
     abs >= 1e9
-      ? ["B", 1e9]
+      ? (["B", 1e9] as const)
       : abs >= 1e6
-        ? ["M", 1e6]
+        ? (["M", 1e6] as const)
         : abs >= 1e3
-          ? ["K", 1e3]
-          : ["", 1];
-  const [suffix, div] = unit as [string, number];
+          ? (["K", 1e3] as const)
+          : (["", 1] as const);
+  const [suffix, div] = unit;
   const scaled = abs / div;
-  // One decimal, but drop a trailing .0
   const str = scaled >= 100 || suffix === "" ? String(Math.round(scaled)) : trim1(scaled);
   return `${sign}${str}${suffix}`;
 }
@@ -47,7 +40,7 @@ export function fmtNum(n: number, digits = 2): string {
   }).format(n);
 }
 
-/** CPM is dollars per $1M of volume. */
+/** CPM is dollars per $1M of volume. Always use this for fee/all-in CPM. */
 export function fmtCpm(n: number): string {
   if (!Number.isFinite(n)) return "—";
   return `$${fmtNum(n, 0)}`;
@@ -56,4 +49,21 @@ export function fmtCpm(n: number): string {
 export function fmtX(n: number, digits = 1): string {
   if (!Number.isFinite(n)) return "—";
   return `${fmtNum(n, digits)}×`;
+}
+
+export function fmtPct(n: number, digits = 1): string {
+  if (!Number.isFinite(n)) return "—";
+  return `${fmtNum(n, digits)}%`;
+}
+
+export function fmtSignedUsd(n: number): string {
+  if (!Number.isFinite(n)) return "—";
+  const body = new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 2,
+  }).format(Math.abs(n));
+  if (n > 0) return `+${body}`;
+  if (n < 0) return `-${body}`;
+  return body;
 }

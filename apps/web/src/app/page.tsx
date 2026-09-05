@@ -4,11 +4,10 @@ import { useState } from "react";
 import { useLiveData } from "../lib/useLiveData";
 import { useApp } from "../lib/store";
 import { api } from "../lib/api";
-import { TopBar } from "../components/TopBar";
-import { SetupCard } from "../components/SetupCard";
-import { SessionPanel } from "../components/SessionPanel";
-import { LivePanel } from "../components/LivePanel";
-import { ExecutionPanel } from "../components/ExecutionPanel";
+import { AppChrome } from "../components/AppChrome";
+import { SetupForm } from "../components/SetupForm";
+import { AnalyticsRail } from "../components/AnalyticsRail";
+import { LiveMonitor } from "../components/LiveMonitor";
 import { CredentialsModal } from "../components/CredentialsModal";
 import type { BotConfig } from "@charmonium/shared";
 
@@ -21,10 +20,9 @@ export default function Page() {
   const refreshHealth = () => api.health().then(setHealth).catch(() => {});
   const connected = useApp((s) => s.health?.connected ?? false);
   const botRunning = useApp((s) => s.botRunning);
-  const select = useApp.getState; // read setup fields on demand at Start
 
   const start = async () => {
-    const s = select();
+    const s = useApp.getState();
     if (!s.market) return;
     setStartError(null);
     const config: BotConfig = {
@@ -43,10 +41,10 @@ export default function Page() {
       levels: s.levels,
       refreshMs: s.refreshMs,
       inventoryCapFraction: s.inventoryCapFraction,
+      requoteTolTicks: s.requoteTolTicks,
     };
     try {
       await api.startBot(config);
-      // The `started` WS event flips botRunning; refresh health as a fallback.
       void refreshHealth();
     } catch (e) {
       setStartError((e as Error).message);
@@ -55,29 +53,22 @@ export default function Page() {
 
   return (
     <div className="min-h-screen">
-      <TopBar onManageKey={() => setShowKey(true)} />
+      <AppChrome onManageKey={() => setShowKey(true)} />
 
-      <main className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-5 py-8 lg:grid-cols-[1fr_360px]">
+      <main className="mx-auto max-w-[1400px] px-4 py-4">
         {botRunning ? (
-          <SessionPanel onStopped={refreshHealth} />
+          <LiveMonitor onStopped={refreshHealth} />
         ) : (
-          <div>
-            <SetupCard
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
+            <SetupForm
               connected={connected}
               onStart={start}
               onNeedKey={() => setShowKey(true)}
+              startError={startError}
             />
-            {startError && (
-              <p className="mt-3 rounded-lg border border-ask/40 bg-ask/10 px-3 py-2 text-2xs text-ask">
-                {startError}
-              </p>
-            )}
+            <AnalyticsRail />
           </div>
         )}
-        <div className="flex flex-col gap-6">
-          <LivePanel />
-          <ExecutionPanel />
-        </div>
       </main>
 
       {showKey && (

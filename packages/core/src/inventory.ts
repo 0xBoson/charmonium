@@ -27,9 +27,11 @@ export function inventoryState(
   mark: number,
   deployedNotional: number,
   bias: BiasParams,
+  capFraction: number = INVENTORY_CAP_FRACTION,
 ): InventoryState {
   const netNotional = netSize * mark;
-  const capNotional = deployedNotional * INVENTORY_CAP_FRACTION;
+  const frac = Number.isFinite(capFraction) && capFraction > 0 ? capFraction : INVENTORY_CAP_FRACTION;
+  const capNotional = deployedNotional * frac;
   const targetNotional = (capNotional * bias.inventoryTargetPct) / 100;
   const imbalancePct =
     deployedNotional > 0

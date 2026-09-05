@@ -4,9 +4,11 @@ export {
   BIAS_PARAMS,
   INVENTORY_CAP_FRACTION,
   IMBALANCE_WARN_PCT,
+  resolveModeParams,
   type ModeParams,
   type BiasParams,
 } from "./params.ts";
+export { computeCpmMetrics, roundCpm, type CpmInput, type CpmMetrics } from "./cpm.ts";
 export {
   reconcile,
   type DesiredQuote,
