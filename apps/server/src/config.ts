@@ -19,10 +19,17 @@ import type { VenueEnv, VenueCredentials } from "@charmonium/venues";
  */
 
 export interface StoredCredentials {
-  venue: string; // "ondo"
-  env: VenueEnv;
-  apiKeyId: string;
-  apiSecret: string;
+  venue: string; // "ondo" | "arcus-mainnet" | "arcus-testnet" | ...
+  env?: VenueEnv; // Ondo only
+  apiKeyId?: string;
+  apiSecret?: string;
+  /** Arcus API Signing Key (Ed25519 private hex). */
+  signingKey?: string;
+  /** Arcus wallet address. */
+  address?: string;
+  accountIndex?: number;
+  /** Arcus public apiKey (derived or pasted). */
+  apiKey?: string;
 }
 
 const CONFIG_PATH = resolve(
@@ -33,13 +40,16 @@ interface EncryptedBlob {
   v: 1;
   encrypted: boolean;
   venue: string;
-  env: VenueEnv;
-  apiKeyId: string;
+  env?: VenueEnv;
+  apiKeyId?: string;
+  address?: string;
+  accountIndex?: number;
+  apiKey?: string;
   // when encrypted:
   salt?: string;
   iv?: string;
   tag?: string;
-  secret: string; // ciphertext (hex) or plaintext
+  secret: string; // ciphertext (hex) or plaintext — Ondo apiSecret or Arcus signingKey
 }
 
 function deriveKey(passphrase: string, salt: Buffer): Buffer {
@@ -48,6 +58,7 @@ function deriveKey(passphrase: string, salt: Buffer): Buffer {
 
 export async function saveCredentials(creds: StoredCredentials): Promise<void> {
   const passphrase = process.env.CHARMONIUM_PASSPHRASE;
+  const secretPlain = creds.signingKey ?? creds.apiSecret ?? "";
   let blob: EncryptedBlob;
 
   if (passphrase) {
@@ -56,7 +67,7 @@ export async function saveCredentials(creds: StoredCredentials): Promise<void> {
     const key = deriveKey(passphrase, salt);
     const cipher = createCipheriv("aes-256-gcm", key, iv);
     const enc = Buffer.concat([
-      cipher.update(creds.apiSecret, "utf8"),
+      cipher.update(secretPlain, "utf8"),
       cipher.final(),
     ]);
     const tag = cipher.getAuthTag();
@@ -66,6 +77,9 @@ export async function saveCredentials(creds: StoredCredentials): Promise<void> {
       venue: creds.venue,
       env: creds.env,
       apiKeyId: creds.apiKeyId,
+      address: creds.address,
+      accountIndex: creds.accountIndex,
+      apiKey: creds.apiKey,
       salt: salt.toString("hex"),
       iv: iv.toString("hex"),
       tag: tag.toString("hex"),
@@ -78,7 +92,10 @@ export async function saveCredentials(creds: StoredCredentials): Promise<void> {
       venue: creds.venue,
       env: creds.env,
       apiKeyId: creds.apiKeyId,
-      secret: creds.apiSecret,
+      address: creds.address,
+      accountIndex: creds.accountIndex,
+      apiKey: creds.apiKey,
+      secret: secretPlain,
     };
   }
 
@@ -90,41 +107,51 @@ export async function loadCredentials(): Promise<StoredCredentials | null> {
   if (!existsSync(CONFIG_PATH)) return null;
   const blob = JSON.parse(await readFile(CONFIG_PATH, "utf8")) as EncryptedBlob;
 
+  let secret: string;
   if (!blob.encrypted) {
-    return {
-      venue: blob.venue,
-      env: blob.env,
-      apiKeyId: blob.apiKeyId,
-      apiSecret: blob.secret,
-    };
+    secret = blob.secret;
+  } else {
+    const passphrase = process.env.CHARMONIUM_PASSPHRASE;
+    if (!passphrase) {
+      throw new Error(
+        "Credentials are encrypted but CHARMONIUM_PASSPHRASE is not set.",
+      );
+    }
+    const salt = Buffer.from(blob.salt!, "hex");
+    const iv = Buffer.from(blob.iv!, "hex");
+    const tag = Buffer.from(blob.tag!, "hex");
+    const key = deriveKey(passphrase, salt);
+    const decipher = createDecipheriv("aes-256-gcm", key, iv);
+    decipher.setAuthTag(tag);
+    const dec = Buffer.concat([
+      decipher.update(Buffer.from(blob.secret, "hex")),
+      decipher.final(),
+    ]);
+    secret = dec.toString("utf8");
   }
 
-  const passphrase = process.env.CHARMONIUM_PASSPHRASE;
-  if (!passphrase) {
-    throw new Error(
-      "Credentials are encrypted but CHARMONIUM_PASSPHRASE is not set.",
-    );
-  }
-  const salt = Buffer.from(blob.salt!, "hex");
-  const iv = Buffer.from(blob.iv!, "hex");
-  const tag = Buffer.from(blob.tag!, "hex");
-  const key = deriveKey(passphrase, salt);
-  const decipher = createDecipheriv("aes-256-gcm", key, iv);
-  decipher.setAuthTag(tag);
-  const dec = Buffer.concat([
-    decipher.update(Buffer.from(blob.secret, "hex")),
-    decipher.final(),
-  ]);
+  const isArcus = blob.venue.startsWith("arcus");
   return {
     venue: blob.venue,
     env: blob.env,
     apiKeyId: blob.apiKeyId,
-    apiSecret: dec.toString("utf8"),
+    apiSecret: isArcus ? undefined : secret,
+    signingKey: isArcus ? secret : undefined,
+    address: blob.address,
+    accountIndex: blob.accountIndex,
+    apiKey: blob.apiKey,
   };
 }
 
 export function toVenueCredentials(c: StoredCredentials): VenueCredentials {
-  return { apiKeyId: c.apiKeyId, apiSecret: c.apiSecret };
+  return {
+    apiKeyId: c.apiKeyId ?? c.apiKey ?? "",
+    apiSecret: c.apiSecret ?? "",
+    signingKey: c.signingKey,
+    address: c.address,
+    accountIndex: c.accountIndex,
+    apiKey: c.apiKey,
+  };
 }
 
 export const configPath = CONFIG_PATH;

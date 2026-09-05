@@ -10,7 +10,7 @@ import type {
 } from "@charmonium/shared";
 import type { Venue } from "@charmonium/venues";
 import { BIAS_PARAMS, INVENTORY_CAP_FRACTION, resolveModeParams } from "./params.ts";
-import { computeQuotes, referencePrice } from "./quoter.ts";
+import { computeQuotes, referencePrice, topOfBook } from "./quoter.ts";
 import { inventoryState } from "./inventory.ts";
 import { reconcile, type RestingQuote } from "./reconcile.ts";
 import { evaluateRisk } from "./risk.ts";
@@ -160,7 +160,8 @@ export class BotEngine {
           realizedPnl: this.realizedPnl,
           unrealizedPnl,
           imbalancePct: inv.imbalancePct,
-          capital: deployedNotional,
+          // Stop-loss is % of margin (cfg.capital), NOT deployed notional.
+          capital: cfg.capital,
         },
         cfg,
       );
@@ -177,6 +178,7 @@ export class BotEngine {
         this.lastWarning = undefined;
       }
 
+      const { bestBid, bestAsk } = topOfBook(book);
       const desired = computeQuotes({
         reference,
         market: this.deps.market,
@@ -185,6 +187,8 @@ export class BotEngine {
         deployedNotional,
         inventory: inv,
         referenceMode: cfg.referenceMode,
+        bestBid,
+        bestAsk,
       });
 
       const resting: RestingQuote[] = [...this.orders.values()].map((o) => ({
@@ -331,9 +335,14 @@ export class BotEngine {
   }
 }
 
-function fmt(value: number, increment: string): string {
+/** Format a numeric size/price to the venue increment's decimal places. */
+export function formatByIncrement(value: number, increment: string): string {
   const decimals = (increment.split(".")[1] ?? "").length;
   return value.toFixed(decimals);
+}
+
+function fmt(value: number, increment: string): string {
+  return formatByIncrement(value, increment);
 }
 
 function round2(n: number): number {

@@ -98,7 +98,8 @@ export class OrderRegistry {
     target.orderId = o.orderId || target.orderId;
     target.market = o.market || target.market;
     target.price = o.price ?? target.price;
-    target.size = o.size ?? target.size;
+    // Do not blank a known size with "0"/empty from partial WS payloads.
+    target.size = coalesceSize(o.size, target.size);
     target.status = mapStatus(o.status);
     target.updatedAt = this.now();
     if (target.orderId) this.byId.set(target.orderId, target);
@@ -152,6 +153,24 @@ export class OrderRegistry {
         this.byClient.delete(cid);
     }
   }
+}
+
+/** Keep a real size if an update arrives with blank/"0". */
+function coalesceSize(
+  incoming: string | undefined,
+  existing: string | undefined,
+): string | undefined {
+  const incOk =
+    incoming !== undefined &&
+    incoming !== "" &&
+    Number(incoming) > 0;
+  if (incOk) return incoming;
+  const existOk =
+    existing !== undefined &&
+    existing !== "" &&
+    Number(existing) > 0;
+  if (existOk) return existing;
+  return incoming ?? existing;
 }
 
 function mapStatus(s: string | undefined): TrackedStatus {

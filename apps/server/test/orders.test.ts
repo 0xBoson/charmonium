@@ -80,4 +80,22 @@ describe("OrderRegistry", () => {
     r.prune(5 * 60_000);
     expect(r.all().map((o) => o.orderId)).toEqual(["o2"]);
   });
+
+  it("does not blank size with zero from WS update", () => {
+    const r = new OrderRegistry();
+    r.track(req({ clientOrderId: "c1", size: "0.0015" }));
+    r.applyAck({ orderId: "o1", clientOrderId: "c1", status: "open" });
+    expect(r.live()[0]!.size).toBe("0.0015");
+
+    const upd: OpenOrder = {
+      orderId: "o1",
+      market: "BTC-USD.P",
+      side: "buy",
+      price: "50000",
+      size: "0", // Arcus partial payload
+      status: "open",
+    };
+    r.applyUpdate(upd);
+    expect(r.live()[0]!.size).toBe("0.0015");
+  });
 });

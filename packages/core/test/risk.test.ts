@@ -92,4 +92,19 @@ describe("evaluateRisk", () => {
     expect(v.halt).toBe(true);
     expect(v.reason).toBeDefined();
   });
+
+  it("stop-loss uses margin capital even when leverage multiplies notionals", () => {
+    // Engine must pass cfg.capital (margin), not capital*leverage.
+    // 10% of 10_000 = 1000; loss of 999 must NOT halt.
+    const v = evaluateRisk(
+      { ...clean, capital: 10_000, realizedPnl: -999 },
+      { ...cfg, leverage: 5, stopLossPercent: 10 },
+    );
+    expect(v.halt).toBe(false);
+    const hit = evaluateRisk(
+      { ...clean, capital: 10_000, realizedPnl: -1000 },
+      { ...cfg, leverage: 5, stopLossPercent: 10 },
+    );
+    expect(hit.halt).toBe(true);
+  });
 });

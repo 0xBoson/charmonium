@@ -81,8 +81,18 @@ export interface AccountBalance {
 }
 
 export interface VenueCredentials {
+  /** Ondo: API key id. Arcus: optional pasted public apiKey (hex). */
   apiKeyId: string;
+  /** Ondo: API secret. Arcus: unused when signingKey is set. */
   apiSecret: string;
+  /** Arcus Ed25519 private seed hex (API Signing Key). */
+  signingKey?: string;
+  /** Arcus master wallet address 0x… */
+  address?: string;
+  /** Arcus subaccount index (default 0). */
+  accountIndex?: number;
+  /** Arcus derived/pasted public key hex (64 chars). */
+  apiKey?: string;
 }
 
 export type VenueEnv = "sandbox" | "production";

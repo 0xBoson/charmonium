@@ -7,20 +7,35 @@ import type { BotConfig, ExecutionMode, DirectionalBias } from "@charmonium/shar
  * and Tread's fill-rate configs). They set how fast we refresh, how tight we quote,
  * how many price levels we ladder, and the target fill probability per cycle.
  *
- *  - spreadBps: half-spread from reference price for the innermost level.
+ * Primary spacing is **tick-based** (fee/tick-aware quoter):
+ *  - innerTicks: offset from mid for the innermost level when maker fee ≈ 0
+ *  - stepTicks: spacing between ladder levels when maker fee ≈ 0
+ *
+ * When maker fees are material, the quoter floors offsets at
+ * max(1 tick, makerFeeBps + small edge) so we stay maker-profitable.
+ * Advanced `spreadBps` on BotConfig forces a bps-based half-spread instead.
+ *
  *  - refreshMs: how often the quoter re-evaluates and reprices resting orders.
  *  - levels: number of price levels laddered on each side.
- *  - levelStepBps: spacing between laddered levels.
  *  - targetFillProb: heuristic fill likelihood per cycle, drives volume estimate.
  *
- * Tighter spread + faster refresh => more fills => more volume, but more taker
- * risk and inventory churn. Passive => fewer fills, lowest CPM, least churn.
+ * Tighter + faster refresh => more fills => more volume, but more inventory churn.
+ * Passive => fewer fills, lowest CPM, least churn.
  */
 export interface ModeParams {
-  spreadBps: number;
+  /** Innermost offset in ticks (fee≈0 path). Aggressive=1, Normal=1, Passive=2. */
+  innerTicks: number;
+  /** Ladder step in ticks (fee≈0 path). Aggressive=1, Normal=2, Passive=4. */
+  stepTicks: number;
+  /**
+   * Optional Advanced half-spread override in bps. When set (via BotConfig.spreadBps),
+   * the quoter converts to ticks (still fee-floored) instead of using innerTicks.
+   */
+  spreadBps?: number;
+  /** Optional step in bps when Advanced spreadBps is set; else stepTicks is used. */
+  levelStepBps?: number;
   refreshMs: number;
   levels: number;
-  levelStepBps: number;
   targetFillProb: number; // 0..1 per refresh cycle (heuristic)
 }
 
@@ -31,24 +46,24 @@ export interface ModeParams {
 // rather than diverging multiples above it.
 export const MODE_PARAMS: Record<ExecutionMode, ModeParams> = {
   aggressive: {
-    spreadBps: 1.5,
+    innerTicks: 1,
+    stepTicks: 1,
     refreshMs: 2_000,
     levels: 3,
-    levelStepBps: 1.5,
     targetFillProb: 0.02,
   },
   normal: {
-    spreadBps: 4,
+    innerTicks: 1,
+    stepTicks: 2,
     refreshMs: 5_000,
     levels: 3,
-    levelStepBps: 3,
     targetFillProb: 0.045,
   },
   passive: {
-    spreadBps: 10,
+    innerTicks: 2,
+    stepTicks: 4,
     refreshMs: 12_000,
     levels: 4,
-    levelStepBps: 6,
     targetFillProb: 0.05,
   },
 };
@@ -102,14 +117,17 @@ export const IMBALANCE_WARN_PCT = 15;
 /**
  * Merge mode defaults with optional per-run Advanced overrides from BotConfig.
  * Only defined overrides replace the mode preset — Basic mode leaves them unset.
+ * `spreadBps` is optional on the result: unset means tick-competitive quoting.
  */
 export function resolveModeParams(config: BotConfig): ModeParams {
   const base = MODE_PARAMS[config.mode];
   return {
-    spreadBps: config.spreadBps ?? base.spreadBps,
+    innerTicks: base.innerTicks,
+    stepTicks: base.stepTicks,
+    spreadBps: config.spreadBps,
+    levelStepBps: base.levelStepBps,
     refreshMs: config.refreshMs ?? base.refreshMs,
     levels: config.levels ?? base.levels,
-    levelStepBps: base.levelStepBps,
     targetFillProb: base.targetFillProb,
   };
 }

@@ -24,7 +24,7 @@ export interface Health {
   ok: boolean;
   connected: boolean;
   kind: string | null;
-  env: "sandbox" | "production" | null;
+  env: "sandbox" | "production" | "mainnet" | "testnet" | null;
   botRunning: boolean;
   botConfig: BotConfig | null;
   clients: number;
@@ -54,15 +54,20 @@ export const api = {
     fetch("/api/markets").then((r) => json<{ markets: Market[] }>(r)),
 
   setCredentials: (body: {
-    apiKeyId: string;
-    apiSecret: string;
-    env: "sandbox" | "production";
+    kind?: string;
+    apiKeyId?: string;
+    apiSecret?: string;
+    env?: "sandbox" | "production";
+    signingKey?: string;
+    address?: string;
+    accountIndex?: number;
+    apiKey?: string;
   }) =>
     fetch("/api/credentials", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
-    }).then((r) => json<{ ok: boolean; connected: boolean }>(r)),
+    }).then((r) => json<{ ok: boolean; connected: boolean; kind?: string | null }>(r)),
 
   /** Connect the local paper simulator — no API key required. */
   connectPaper: (body?: {

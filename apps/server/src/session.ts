@@ -1,8 +1,8 @@
 import {
-  OndoVenue,
   createVenue,
   type Venue,
   type VenueEnv,
+  type VenueKind,
   type PaperVenueOptions,
 } from "@charmonium/venues";
 import { BotEngine } from "@charmonium/core";
@@ -53,8 +53,11 @@ export class VenueSession {
     return this.venue !== undefined;
   }
 
-  get env(): VenueEnv | undefined {
-    return this.creds?.env;
+  get env(): VenueEnv | "mainnet" | "testnet" | undefined {
+    if (!this.creds) return undefined;
+    if (this.creds.venue === "arcus-mainnet") return "mainnet";
+    if (this.creds.venue === "arcus-testnet") return "testnet";
+    return this.creds.env;
   }
 
   /** Connected venue id for the GUI pill (paper | ondo | polymarket | ...). */
@@ -80,18 +83,37 @@ export class VenueSession {
     }
   }
 
-  /** Accept a pasted API key from the GUI, persist it, (re)connect. */
+  /** Accept pasted venue credentials from the GUI, persist, (re)connect. */
   async setCredentials(input: {
-    apiKeyId: string;
-    apiSecret: string;
-    env: VenueEnv;
+    kind?: VenueKind | string;
+    apiKeyId?: string;
+    apiSecret?: string;
+    env?: VenueEnv;
+    signingKey?: string;
+    address?: string;
+    accountIndex?: number;
+    apiKey?: string;
   }): Promise<void> {
-    const stored: StoredCredentials = {
-      venue: "ondo",
-      env: input.env,
-      apiKeyId: input.apiKeyId,
-      apiSecret: input.apiSecret,
-    };
+    const kind = input.kind ?? (
+      input.signingKey ? "arcus-mainnet" : "ondo-sandbox"
+    );
+    const isArcus = String(kind).startsWith("arcus");
+    const stored: StoredCredentials = isArcus
+      ? {
+          venue: String(kind),
+          signingKey: input.signingKey,
+          address: input.address,
+          accountIndex: input.accountIndex ?? 0,
+          apiKey: input.apiKey || input.apiKeyId || undefined,
+        }
+      : {
+          venue: kind === "ondo-production" || input.env === "production"
+            ? "ondo"
+            : "ondo",
+          env: input.env ?? (kind === "ondo-production" ? "production" : "sandbox"),
+          apiKeyId: input.apiKeyId ?? "",
+          apiSecret: input.apiSecret ?? "",
+        };
     await saveCredentials(stored);
     this.creds = stored;
     await this.disconnect();
@@ -100,8 +122,9 @@ export class VenueSession {
 
   private async connectVenue(): Promise<void> {
     if (!this.creds) throw new Error("no credentials");
-    const venue = new OndoVenue({
-      env: this.creds.env,
+    const kind = this.resolveKind(this.creds);
+    const venue = createVenue({
+      kind,
       credentials: toVenueCredentials(this.creds),
     });
     await venue.connect();
@@ -125,6 +148,17 @@ export class VenueSession {
     // drops for >30s, the venue cancels every resting order on its own.
     venue.armDeadMansSwitch(DMS_TIMEOUT_SEC);
     this.dmsArmed = true;
+  }
+
+  private resolveKind(creds: StoredCredentials): VenueKind {
+    if (creds.venue === "arcus-mainnet" || creds.venue === "arcus-testnet") {
+      return creds.venue;
+    }
+    if (creds.venue.startsWith("arcus")) {
+      return creds.venue.includes("test") ? "arcus-testnet" : "arcus-mainnet";
+    }
+    if (creds.env === "production") return "ondo-production";
+    return "ondo-sandbox";
   }
 
   /**
@@ -189,12 +223,28 @@ export class VenueSession {
     if (this.marketsCache && now - this.marketsCache.at < 60_000) {
       return this.marketsCache.markets;
     }
-    const venue =
-      this.venue ??
-      new OndoVenue({
-        env: this.creds?.env ?? "sandbox",
-        credentials: { apiKeyId: "", apiSecret: "" },
-      });
+    let venue = this.venue;
+    if (!venue) {
+      // Public markets via paper's Ondo provider fallback, or connected kind.
+      if (this.creds && String(this.creds.venue).startsWith("arcus")) {
+        venue = createVenue({
+          kind: this.resolveKind(this.creds),
+          credentials: {
+            apiKeyId: "",
+            apiSecret: "",
+            signingKey: this.creds.signingKey ?? "00".repeat(32),
+            address: this.creds.address ?? "0x0000000000000000000000000000000000000001",
+            accountIndex: this.creds.accountIndex ?? 0,
+          },
+        });
+        // Only need REST; connect WS optionally skipped — getMarkets is REST.
+      } else {
+        venue = createVenue({
+          kind: "ondo-sandbox",
+          credentials: { apiKeyId: "", apiSecret: "" },
+        });
+      }
+    }
     const markets = await venue.getMarkets();
     this.marketsCache = { at: now, markets };
     return markets;
@@ -334,7 +384,15 @@ export class VenueSession {
       venue,
       executor: this, // VenueSession IS the QuoteExecutor
       market,
-      emit: (e) => this.hub.emit(e),
+      emit: (e) => {
+        this.hub.emit(e);
+        // Risk-halt (and any engine self-stop) must fully flatten the session.
+        if (e.type === "stopped" && this.engine && !this.engine.running) {
+          this.engine = undefined;
+          this.botConfig = undefined;
+          void this.killAll().catch(() => {});
+        }
+      },
     });
     this.engine = engine;
     this.botConfig = config;

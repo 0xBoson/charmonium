@@ -50,3 +50,21 @@ export { PolymarketVenue } from "./polymarket/polymarket-venue.ts";
 export { HyperliquidVenue } from "./hyperliquid/hyperliquid-venue.ts";
 export { VariationalVenue } from "./variational/variational-venue.ts";
 
+export { ArcusVenue, type ArcusVenueOptions } from "./arcus/arcus-venue.ts";
+export { ArcusRestClient, ArcusApiError, ARCUS_BASE_URLS, ARCUS_WS_URLS } from "./arcus/rest.ts";
+export { ArcusWsClient } from "./arcus/ws.ts";
+export type { ArcusCredentials, ArcusNetwork } from "./arcus/types.ts";
+export {
+  deriveApiKey,
+  buildPlacePayload,
+  buildCancelPayload,
+  signScheme1,
+  signScheme2,
+  toInt,
+  TIF_ALO,
+  canonicalJson,
+} from "./arcus/signer.ts";
+export {
+  normalizeMarket as normalizeArcusMarket,
+  feeBpsFromTiers,
+} from "./arcus/normalize.ts";

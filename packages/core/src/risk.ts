@@ -42,7 +42,7 @@ export interface RiskVerdict {
  * Gains don't offset the fee budget (a run bleeding fees while flat should still
  * halt), so only losses are added, never subtracted.
  */
-function drawdown(state: RiskState): number {
+export function drawdown(state: RiskState): number {
   const netPnl = state.realizedPnl + state.unrealizedPnl;
   return state.feesTotal + Math.max(0, -netPnl);
 }

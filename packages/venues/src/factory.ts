@@ -15,11 +15,15 @@ import {
 import { PolymarketVenue } from "./polymarket/polymarket-venue.ts";
 import { HyperliquidVenue } from "./hyperliquid/hyperliquid-venue.ts";
 import { VariationalVenue } from "./variational/variational-venue.ts";
+import { ArcusVenue } from "./arcus/arcus-venue.ts";
+import type { ArcusNetwork } from "./arcus/types.ts";
 
 export type VenueKind =
   | "paper"
   | "ondo-sandbox"
   | "ondo-production"
+  | "arcus-mainnet"
+  | "arcus-testnet"
   | "polymarket"
   | "hyperliquid"
   | "variational";
@@ -55,6 +59,22 @@ export const VENUE_CATALOG: VenueDescriptor[] = [
     supported: true,
     live: true,
     note: "Live funds — use with care",
+  },
+  {
+    kind: "arcus-mainnet",
+    label: "Arcus Mainnet",
+    auth: "apiKey",
+    supported: true,
+    live: true,
+    note: "Paste Signing Key + wallet address — live funds",
+  },
+  {
+    kind: "arcus-testnet",
+    label: "Arcus Testnet",
+    auth: "apiKey",
+    supported: true,
+    live: true,
+    note: "Testnet — fund via Arcus Testnet Deposit",
   },
   {
     kind: "polymarket",
@@ -114,6 +134,25 @@ export function createVenue(input: CreateVenueInput): Venue {
       return new OndoVenue({
         env: ENV_FOR[input.kind],
         credentials: input.credentials,
+      });
+    }
+    case "arcus-mainnet":
+    case "arcus-testnet": {
+      if (!input.credentials?.signingKey || !input.credentials?.address) {
+        throw new Error(
+          `createVenue: Arcus requires signingKey + address for ${input.kind}`,
+        );
+      }
+      const network: ArcusNetwork =
+        input.kind === "arcus-mainnet" ? "mainnet" : "testnet";
+      return new ArcusVenue({
+        network,
+        credentials: {
+          signingKey: input.credentials.signingKey,
+          address: input.credentials.address,
+          accountIndex: input.credentials.accountIndex ?? 0,
+          apiKey: input.credentials.apiKey || input.credentials.apiKeyId || undefined,
+        },
       });
     }
     case "polymarket":

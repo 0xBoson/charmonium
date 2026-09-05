@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { BotEngine, type QuoteExecutor } from "../src/engine.ts";
+import { BotEngine, formatByIncrement, type QuoteExecutor } from "../src/engine.ts";
 import type {
   Market,
   BotConfig,
@@ -305,6 +305,40 @@ describe("BotEngine", () => {
     await engine.stop("test");
   });
 
+  it("stop-loss is measured against margin capital not deployed notional", async () => {
+    // capital 100, leverage 10 => deployed 1000. Stop 10% of margin = $10.
+    // If wrongly measured vs deployed, threshold would be $100.
+    const cfg: BotConfig = {
+      ...CONFIG,
+      capital: 100,
+      leverage: 10,
+      stopLossPercent: 10,
+    };
+    const { venue, executor, engine, events } = setup(cfg);
+    await engine.start(cfg);
+    venue.pushBook(book(100));
+    await vi.advanceTimersByTimeAsync(REFRESH);
+    executor.reset();
+
+    // Fee of $10.5 breaches 10% of $100 margin, but not 10% of $1000 deployed.
+    venue.pushFill(fill("o1", "buy", 100, 1, 10.5));
+    await vi.advanceTimersByTimeAsync(REFRESH);
+
+    expect(events.some((e) => e.type === "stopped")).toBe(true);
+    expect(
+      events.some(
+        (e) => e.type === "error" && /stop-loss/i.test((e as { message: string }).message),
+      ),
+    ).toBe(true);
+    expect(engine.running).toBe(false);
+  });
+});
+
+describe("formatByIncrement", () => {
+  it("emits non-zero strings for ~0.0015 BTC at baseIncrement 1e-8", () => {
+    expect(formatByIncrement(0.0015, "0.00000001")).toBe("0.00150000");
+    expect(Number(formatByIncrement(0.0015, "0.00000001"))).toBeGreaterThan(0);
+  });
 });
 
 function fill(orderId: string, side: "buy" | "sell", price: number, size: number, fee: number): Fill {

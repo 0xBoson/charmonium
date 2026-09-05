@@ -79,13 +79,14 @@ export function SetupForm({ connected, onStart, onNeedKey, startError }: Props) 
       ? (capital * stopLossPercent) / 100
       : undefined;
 
+  // Live quoting is tick-competitive when maker fee ≈ 0 (Arcus); Advanced
+  // spreadBps is an optional override. Mode presets: 1 / 1–2 / 2–4 ticks.
   const modeDefaults = {
-    aggressive: { spreadBps: 1.5, levels: 3, refreshMs: 2000 },
-    normal: { spreadBps: 4, levels: 3, refreshMs: 5000 },
-    passive: { spreadBps: 10, levels: 4, refreshMs: 12000 },
+    aggressive: { tickHint: "1 tick", levels: 3, refreshMs: 2000 },
+    normal: { tickHint: "1–2 ticks", levels: 3, refreshMs: 5000 },
+    passive: { tickHint: "2–4 ticks", levels: 4, refreshMs: 12000 },
   }[mode];
 
-  const effSpread = spreadBps ?? modeDefaults.spreadBps;
   const effLevels = levels ?? modeDefaults.levels;
   const effRefresh = refreshMs ?? modeDefaults.refreshMs;
   const effInvCap = (inventoryCapFraction ?? 0.5) * 100;
@@ -170,6 +171,8 @@ export function SetupForm({ connected, onStart, onNeedKey, startError }: Props) 
             className="w-full rounded border border-line bg-charcoal-800 px-3 py-2.5 text-sm text-ink focus:border-blue/50 focus:outline-none"
           >
             <option value="paper">Paper (simulator)</option>
+            <option value="arcus-mainnet">Arcus Mainnet</option>
+            <option value="arcus-testnet">Arcus Testnet</option>
             <option value="ondo-sandbox">Ondo Sandbox</option>
             <option value="ondo-production">Ondo Production</option>
             <option value="polymarket">Polymarket Perps (UNVERIFIED)</option>
@@ -366,7 +369,7 @@ export function SetupForm({ connected, onStart, onNeedKey, startError }: Props) 
               Advanced {showAdvanced ? "▴" : "▾"}
             </span>
             <span className="text-2xs text-ink-faint">
-              {effSpread}bps · {effLevels}lvl · {effRefresh}ms
+              {spreadBps != null ? `${spreadBps}bps` : modeDefaults.tickHint} · {effLevels}lvl · {effRefresh}ms
             </span>
           </button>
 
@@ -389,8 +392,15 @@ export function SetupForm({ connected, onStart, onNeedKey, startError }: Props) 
                   <option value="blend">Blend</option>
                 </select>
               </Adv>
-              <Adv label={`Spread ${effSpread} bps`} impact="Tighter → more fills, more adverse selection.">
-                <input type="range" min={0.5} max={40} step={0.5} value={effSpread}
+              <Adv
+                label={
+                  spreadBps != null
+                    ? `Spread override ${spreadBps} bps`
+                    : `Spread auto (${modeDefaults.tickHint})`
+                }
+                impact="Auto = tick-competitive on fee≈0 venues. Drag to force a bps half-spread."
+              >
+                <input type="range" min={0.5} max={40} step={0.5} value={spreadBps ?? 4}
                   onChange={(e) => select({ spreadBps: Number(e.target.value) })}
                   className="w-full accent-blue" />
               </Adv>

@@ -21,10 +21,11 @@ export {
   inventorySkew,
   type InventoryState,
 } from "./inventory.ts";
-export { computeQuotes, referencePrice, type QuoteInput } from "./quoter.ts";
-export { evaluateRisk, type RiskState, type RiskVerdict } from "./risk.ts";
+export { computeQuotes, referencePrice, topOfBook, resolveLevelTickOffsets, type QuoteInput } from "./quoter.ts";
+export { evaluateRisk, drawdown, type RiskState, type RiskVerdict } from "./risk.ts";
 export {
   BotEngine,
+  formatByIncrement,
   type QuoteExecutor,
   type BotEngineDeps,
 } from "./engine.ts";

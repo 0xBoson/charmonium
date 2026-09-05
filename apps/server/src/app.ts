@@ -33,14 +33,40 @@ export async function buildServer() {
 
   // ---- credentials (paste trade-scoped API key) ----
   const CredsBody = z.object({
-    apiKeyId: z.string().min(1),
-    apiSecret: z.string().min(1),
-    env: z.enum(["sandbox", "production"]).default("sandbox"),
+    kind: z.string().optional(),
+    // Ondo
+    apiKeyId: z.string().optional(),
+    apiSecret: z.string().optional(),
+    env: z.enum(["sandbox", "production"]).optional(),
+    // Arcus
+    signingKey: z.string().optional(),
+    address: z.string().optional(),
+    accountIndex: z.number().int().min(0).max(9).optional(),
+    apiKey: z.string().optional(),
+  }).superRefine((v, ctx) => {
+    const kind = v.kind ?? "";
+    const isArcus = kind.startsWith("arcus") || Boolean(v.signingKey);
+    if (isArcus) {
+      if (!v.signingKey) ctx.addIssue({ code: "custom", message: "signingKey required", path: ["signingKey"] });
+      if (!v.address) ctx.addIssue({ code: "custom", message: "address required", path: ["address"] });
+    } else {
+      if (!v.apiKeyId) ctx.addIssue({ code: "custom", message: "apiKeyId required", path: ["apiKeyId"] });
+      if (!v.apiSecret) ctx.addIssue({ code: "custom", message: "apiSecret required", path: ["apiSecret"] });
+    }
   });
   app.post("/api/credentials", async (req, reply) => {
     const body = CredsBody.parse(req.body);
-    await session.setCredentials(body);
-    return { ok: true, connected: session.connected, env: body.env };
+    await session.setCredentials({
+      ...body,
+      env: body.env ?? "sandbox",
+      accountIndex: body.accountIndex ?? 0,
+    });
+    return {
+      ok: true,
+      connected: session.connected,
+      kind: session.kind,
+      env: session.env ?? null,
+    };
   });
 
   // ---- connect paper simulator (no key) ----

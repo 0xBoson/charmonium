@@ -80,7 +80,11 @@ describe("resolveModeParams", () => {
 
   it("returns mode defaults when no overrides", () => {
     const m = resolveModeParams(base);
-    expect(m).toEqual(MODE_PARAMS.normal);
+    expect(m.innerTicks).toBe(MODE_PARAMS.normal.innerTicks);
+    expect(m.stepTicks).toBe(MODE_PARAMS.normal.stepTicks);
+    expect(m.levels).toBe(MODE_PARAMS.normal.levels);
+    expect(m.refreshMs).toBe(MODE_PARAMS.normal.refreshMs);
+    expect(m.spreadBps).toBeUndefined();
   });
 
   it("applies Advanced overrides for spread/levels/refresh", () => {
@@ -93,6 +97,7 @@ describe("resolveModeParams", () => {
     expect(m.spreadBps).toBe(2.5);
     expect(m.levels).toBe(5);
     expect(m.refreshMs).toBe(1500);
-    expect(m.levelStepBps).toBe(MODE_PARAMS.normal.levelStepBps);
+    expect(m.innerTicks).toBe(MODE_PARAMS.normal.innerTicks);
+    expect(m.stepTicks).toBe(MODE_PARAMS.normal.stepTicks);
   });
 });

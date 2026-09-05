@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeQuotes, referencePrice } from "../src/quoter.ts";
+import { computeQuotes, referencePrice, resolveLevelTickOffsets } from "../src/quoter.ts";
 import { inventoryState } from "../src/inventory.ts";
 import { MODE_PARAMS, BIAS_PARAMS, INVENTORY_CAP_FRACTION } from "../src/params.ts";
 import type { Market, BookUpdate } from "@charmonium/shared";
@@ -56,7 +56,7 @@ describe("computeQuotes", () => {
     }
   });
 
-  it("ladders each level further from reference by levelStepBps", () => {
+  it("ladders each level further from reference", () => {
     const q = computeQuotes({
       reference,
       market,
@@ -146,6 +146,67 @@ describe("computeQuotes", () => {
     expect(
       computeQuotes({ reference, market, mode: MODE_PARAMS.normal, bias: BIAS_PARAMS.neutral, deployedNotional: 0, inventory: inv, referenceMode: "mid" }),
     ).toHaveLength(0);
+  });
+
+  it("Arcus-like fee=0: normal mode bids within ~1–3 ticks of mid (not tens of $)", () => {
+    const arcusBtc: Market = {
+      symbol: "BTC-USD",
+      baseIncrement: "0.0001",
+      quoteIncrement: "0.1",
+      maxLeverage: 40,
+      makerFeeBps: 0,
+      takerFeeBps: 2.25,
+    };
+    const mid = 80_000;
+    const inv = inventoryState(0, mid, deployed, BIAS_PARAMS.neutral);
+    const q = computeQuotes({
+      reference: mid,
+      market: arcusBtc,
+      mode: MODE_PARAMS.normal,
+      bias: BIAS_PARAMS.neutral,
+      deployedNotional: deployed,
+      inventory: inv,
+      referenceMode: "mid",
+      bestBid: mid - 0.1,
+      bestAsk: mid + 0.1,
+    });
+    const bids = q.filter((x) => x.side === "buy").map((x) => x.price);
+    const asks = q.filter((x) => x.side === "sell").map((x) => x.price);
+    expect(bids.length).toBe(3);
+    expect(asks.length).toBe(3);
+
+    const tick = 0.1;
+    const topBid = Math.max(...bids);
+    const topAsk = Math.min(...asks);
+    // Before (bps): 4/7/10 bps → $32 / $56 / $80 off mid.
+    // After normal: 1/3/5 ticks → $0.10 / $0.30 / $0.50.
+    expect(bids.sort((a, b) => b - a)).toEqual([79999.9, 79999.7, 79999.5]);
+    expect(asks.sort((a, b) => a - b)).toEqual([80000.1, 80000.3, 80000.5]);
+    expect(mid - topBid).toBeCloseTo(tick, 10);
+    expect(topAsk - mid).toBeCloseTo(tick, 10);
+
+    const offsets = resolveLevelTickOffsets(MODE_PARAMS.normal, arcusBtc, mid);
+    expect(offsets).toEqual([1, 3, 5]);
+  });
+
+  it("never crosses the live BBO when book is available", () => {
+    const mid = 100;
+    const inv = flatInv();
+    const q = computeQuotes({
+      reference: mid,
+      market,
+      mode: MODE_PARAMS.aggressive,
+      bias: BIAS_PARAMS.neutral,
+      deployedNotional: deployed,
+      inventory: inv,
+      referenceMode: "mid",
+      bestBid: 99.9,
+      bestAsk: 100.1,
+    });
+    for (const quote of q) {
+      if (quote.side === "buy") expect(quote.price).toBeLessThan(100.1);
+      else expect(quote.price).toBeGreaterThan(99.9);
+    }
   });
 });
 
