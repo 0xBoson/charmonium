@@ -108,11 +108,62 @@ export const BIAS_PARAMS: Record<DirectionalBias, BiasParams> = {
   },
 };
 
-/** Inventory cap as a fraction of deployed notional before the quoter one-sides. */
+/** Inventory cap as a fraction of deployed notional (material maker fees). */
 export const INVENTORY_CAP_FRACTION = 0.5;
+
+/**
+ * Tighter default cap when maker fee ≈ 0 (e.g. Arcus). Less room to bleed while
+ * sitting on inventory; Advanced `inventoryCapFraction` still overrides.
+ */
+export const INVENTORY_CAP_FRACTION_FEE_FREE = 0.2;
+
+/** Maker fee at/below this (bps) uses the fee-free inventory defaults. */
+export const FEE_NEAR_ZERO_BPS = 0.05;
 
 /** Net-exposure imbalance (% of deployed) beyond which we flag "unbalanced". */
 export const IMBALANCE_WARN_PCT = 15;
+
+/**
+ * Reservation-price skew: at |dev|=1, reservation shifts by this many ticks
+ * away from mid (Guéant-style). Long → reservation below mid.
+ */
+export const INVENTORY_SKEW_TICKS = 3;
+
+/** |dev| thresholds for exit-side urgency tiers. */
+export const URGENCY_JOIN_DEV = 0.25;
+export const URGENCY_IMPROVE_DEV = 0.5;
+
+/**
+ * Soft circuit: if unrealized inventory loss exceeds this fraction of margin
+ * capital while |dev| ≥ URGENCY_JOIN_DEV, force max-urgency flatten.
+ */
+export const INVENTORY_BLEED_FRACTION = 0.015;
+
+/** Entry size can shrink to ~0 at full deviation; exit can grow to this × base. */
+export const ENTRY_SIZE_MIN_FACTOR = 0.05;
+export const EXIT_SIZE_MAX_FACTOR = 2.0;
+
+/** Extra ticks to widen the entry side after being lifted (adverse selection). */
+export const ADVERSE_ENTRY_WIDEN_TICKS = 2;
+/** How long (in refresh cycles) to keep the post-fill entry widen. */
+export const ADVERSE_ENTRY_PAUSE_CYCLES = 2;
+/** Debounce before post-fill retick (ms). */
+export const POST_FILL_RETICK_MS = 75;
+
+/**
+ * Default inventory cap: tighter on fee≈0 venues unless Advanced overrides.
+ */
+export function resolveInventoryCapFraction(
+  makerFeeBps: number,
+  override?: number,
+): number {
+  if (override !== undefined && Number.isFinite(override) && override > 0) {
+    return override;
+  }
+  return makerFeeBps <= FEE_NEAR_ZERO_BPS
+    ? INVENTORY_CAP_FRACTION_FEE_FREE
+    : INVENTORY_CAP_FRACTION;
+}
 
 /**
  * Merge mode defaults with optional per-run Advanced overrides from BotConfig.

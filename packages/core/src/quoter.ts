@@ -2,9 +2,15 @@ import type {
   Market,
   ReferencePriceMode,
   BookUpdate,
+  OrderSide,
 } from "@charmonium/shared";
 import { PER_LEVEL_FRACTION } from "./estimator.ts";
-import type { ModeParams, BiasParams } from "./params.ts";
+import {
+  FEE_NEAR_ZERO_BPS,
+  INVENTORY_SKEW_TICKS,
+  type ModeParams,
+  type BiasParams,
+} from "./params.ts";
 import type { InventoryState } from "./inventory.ts";
 import { inventorySkew } from "./inventory.ts";
 import type { DesiredQuote } from "./reconcile.ts";
@@ -15,6 +21,12 @@ import type { DesiredQuote } from "./reconcile.ts";
  * maker — genuinely two-sided (equal levels each side), skewed by bias and by
  * live inventory, and always priced strictly inside a passive band so postOnly
  * never crosses.
+ *
+ * Inventory-smart (Guéant-style reservation):
+ *  - reservation = mid − dev × skewTicks × tick (long → reservation below mid)
+ *  - bids/asks placed relative to reservation → entry retreats, exit tightens
+ *  - urgency tiers let the *exit* side join / improve touch (still postOnly);
+ *    the *entry* (adding) side stays behind-touch and widens under stress
  *
  * Spacing is fee/tick-aware:
  *  - makerFeeBps ≈ 0 (e.g. Arcus): innermost = mode.innerTicks from mid,
@@ -35,10 +47,13 @@ export interface QuoteInput {
   bestBid?: number;
   /** Top-of-book ask when available (from BookUpdate) — postOnly clamp. */
   bestAsk?: number;
+  /**
+   * Extra ticks to widen the inventory-*adding* (entry) side after being
+   * lifted — short adverse-selection pause. Does not tighten the exit side.
+   */
+  entryWidenTicks?: number;
 }
 
-/** Maker fee near zero → tick-competitive quoting (Arcus maker = 0). */
-const FEE_NEAR_ZERO_BPS = 0.05;
 /** Extra ticks of edge on top of maker fee when fees are material. */
 const FEE_EDGE_TICKS = 1;
 
@@ -63,7 +78,6 @@ export function resolveLevelTickOffsets(
   let step: number;
 
   if (mode.spreadBps !== undefined && mode.spreadBps > 0) {
-    // Advanced bps override → ticks, still never tighter than the fee floor.
     inner = Math.max(
       feeFloorTicks,
       Math.max(1, Math.round(((mode.spreadBps / 10_000) * reference) / tick)),
@@ -74,11 +88,9 @@ export function resolveLevelTickOffsets(
       step = Math.max(1, mode.stepTicks);
     }
   } else if (makerFeeBps <= FEE_NEAR_ZERO_BPS) {
-    // Fee-free / near-free venues: pure tick ladder from mode presets.
     inner = Math.max(1, mode.innerTicks);
     step = Math.max(1, mode.stepTicks);
   } else {
-    // Material fees: stay maker-profitable, scale mode aggressiveness on top.
     inner = Math.max(feeFloorTicks, mode.innerTicks);
     step = Math.max(1, mode.stepTicks);
   }
@@ -88,6 +100,19 @@ export function resolveLevelTickOffsets(
     offsets.push(inner + i * step);
   }
   return offsets;
+}
+
+/**
+ * Reservation price: mid shifted by inventory deviation.
+ * Long (dev>0) → reservation below mid → bids farther, asks closer.
+ */
+export function reservationPrice(
+  mid: number,
+  dev: number,
+  tick: number,
+  skewTicks: number = INVENTORY_SKEW_TICKS,
+): number {
+  return mid - dev * skewTicks * tick;
 }
 
 export function computeQuotes(input: QuoteInput): DesiredQuote[] {
@@ -100,6 +125,7 @@ export function computeQuotes(input: QuoteInput): DesiredQuote[] {
     inventory,
     bestBid,
     bestAsk,
+    entryWidenTicks = 0,
   } = input;
   if (!(reference > 0) || !(deployedNotional > 0)) return [];
 
@@ -107,83 +133,161 @@ export function computeQuotes(input: QuoteInput): DesiredQuote[] {
   const baseInc = Number(market.baseIncrement) || 0.0001;
   const perLevelNotional = deployedNotional * PER_LEVEL_FRACTION;
 
-  // Bias skew on quoted size, then inventory lean toward target.
   const leaned = inventorySkew(
     { bid: bias.buySkew, ask: bias.sellSkew },
     inventory,
   );
 
   const tickOffsets = resolveLevelTickOffsets(mode, market, reference);
+  const reservation = reservationPrice(reference, inventory.dev, tick);
+  const urgency = inventory.urgency;
+  const exitSide = inventory.exitSide;
+  const entrySide = inventory.entrySide;
+  const exitUrgent =
+    urgency === "join" || urgency === "improve" || urgency === "force_flatten";
+
+  let entryExtraTicks = Math.max(0, entryWidenTicks);
+  if (urgency === "join") entryExtraTicks += 1;
+  else if (urgency === "improve" || urgency === "force_flatten") entryExtraTicks += 2;
+
+  const step = Math.max(1, mode.stepTicks);
   const quotes: DesiredQuote[] = [];
 
   for (let i = 0; i < tickOffsets.length; i++) {
-    const ticksFromMid = tickOffsets[i]!;
+    const baseOff = tickOffsets[i]!;
 
     if (inventory.suppress !== "buy") {
-      let price = roundDown(reference - ticksFromMid * tick, tick);
-      price = clampBid(price, reference, tick, bestBid, bestAsk);
+      const isExit = exitSide === "buy";
+      const isEntry = entrySide === "buy";
+      let bidOff = baseOff;
+      if (isEntry) bidOff += entryExtraTicks;
+
+      let price: number;
+      if (isExit && exitUrgent) {
+        const touch = exitTouchPrice("buy", reference, tick, bestBid, bestAsk, urgency);
+        price = i === 0 ? touch : roundDown(touch - i * step * tick, tick);
+      } else {
+        price = roundDown(reservation - bidOff * tick, tick);
+      }
+
+      price = clampBid(price, reference, tick, bestAsk, {
+        allowJoinOrImprove: isExit && exitUrgent,
+      });
       const size = floorTo((perLevelNotional * leaned.bid) / price, baseInc);
-      if (price > 0 && size >= baseInc) quotes.push({ side: "buy", price, size });
+      if (price > 0 && size >= baseInc) {
+        const q: DesiredQuote = { side: "buy", price, size };
+        if (isExit && inventory.reduceOnlyExit) q.reduceOnly = true;
+        quotes.push(q);
+      }
     }
+
     if (inventory.suppress !== "sell") {
-      let price = roundUp(reference + ticksFromMid * tick, tick);
-      price = clampAsk(price, reference, tick, bestBid, bestAsk);
+      const isExit = exitSide === "sell";
+      const isEntry = entrySide === "sell";
+      let askOff = baseOff;
+      if (isEntry) askOff += entryExtraTicks;
+
+      let price: number;
+      if (isExit && exitUrgent) {
+        const touch = exitTouchPrice("sell", reference, tick, bestBid, bestAsk, urgency);
+        price = i === 0 ? touch : roundUp(touch + i * step * tick, tick);
+      } else {
+        price = roundUp(reservation + askOff * tick, tick);
+      }
+
+      price = clampAsk(price, reference, tick, bestBid, {
+        allowJoinOrImprove: isExit && exitUrgent,
+      });
       const size = floorTo((perLevelNotional * leaned.ask) / price, baseInc);
-      if (price > 0 && size >= baseInc) quotes.push({ side: "sell", price, size });
+      if (price > 0 && size >= baseInc) {
+        const q: DesiredQuote = { side: "sell", price, size };
+        if (isExit && inventory.reduceOnlyExit) q.reduceOnly = true;
+        quotes.push(q);
+      }
     }
   }
   return quotes;
 }
 
 /**
- * postOnly-safe bid: never at/through mid, never crosses the ask.
- * Prefers joining/improving touch without crossing (bid < bestAsk).
+ * Innermost exit price for join / improve / force_flatten.
+ * Always postOnly-safe: never crosses the opposite touch.
+ */
+function exitTouchPrice(
+  side: OrderSide,
+  reference: number,
+  tick: number,
+  bestBid: number | undefined,
+  bestAsk: number | undefined,
+  urgency: InventoryState["urgency"],
+): number {
+  const canImprove = urgency === "improve" || urgency === "force_flatten";
+
+  if (side === "sell") {
+    if (bestAsk !== undefined && Number.isFinite(bestAsk)) {
+      if (canImprove && bestBid !== undefined && Number.isFinite(bestBid)) {
+        const improved = roundDown(bestAsk - tick, tick);
+        if (improved > bestBid) return improved;
+      }
+      return roundUp(bestAsk, tick);
+    }
+    return roundUp(reference + tick, tick);
+  }
+
+  if (bestBid !== undefined && Number.isFinite(bestBid)) {
+    if (canImprove && bestAsk !== undefined && Number.isFinite(bestAsk)) {
+      const improved = roundUp(bestBid + tick, tick);
+      if (improved < bestAsk) return improved;
+    }
+    return roundDown(bestBid, tick);
+  }
+  return roundDown(reference - tick, tick);
+}
+
+/**
+ * postOnly-safe bid.
+ * Entry / mild: always ≥1 tick below mid (behind-touch when adding).
+ * Exit urgency: may join/improve touch; still never crosses the ask.
  */
 function clampBid(
   desired: number,
   reference: number,
   tick: number,
-  bestBid: number | undefined,
   bestAsk: number | undefined,
+  opts: { allowJoinOrImprove: boolean },
 ): number {
   let price = desired;
-  // Always at least 1 tick below mid.
-  price = Math.min(price, roundDown(reference - tick, tick));
-  // Never cross the ask (improve touch is OK if still below bestAsk).
+  if (!opts.allowJoinOrImprove) {
+    price = Math.min(price, roundDown(reference - tick, tick));
+  }
   if (bestAsk !== undefined && Number.isFinite(bestAsk)) {
     price = Math.min(price, roundDown(bestAsk - tick, tick));
   }
-  // Prefer not to cross above bestBid into an empty gap that still risks
-  // rejection on some venues — joining bestBid is always safe.
-  // Allow improve only when desired ≤ bestBid or bestBid unknown.
-  // (Improving: desired > bestBid is OK if we already clamped vs bestAsk.)
-  void bestBid; // reserved for future join-only mode; improve-without-cross is preferred
   return price;
 }
 
 /**
- * postOnly-safe ask: never at/through mid, never crosses the bid.
+ * postOnly-safe ask.
+ * Entry / mild: always ≥1 tick above mid.
+ * Exit urgency: may join/improve; still never crosses the bid.
  */
 function clampAsk(
   desired: number,
   reference: number,
   tick: number,
   bestBid: number | undefined,
-  bestAsk: number | undefined,
+  opts: { allowJoinOrImprove: boolean },
 ): number {
   let price = desired;
-  price = Math.max(price, roundUp(reference + tick, tick));
+  if (!opts.allowJoinOrImprove) {
+    price = Math.max(price, roundUp(reference + tick, tick));
+  }
   if (bestBid !== undefined && Number.isFinite(bestBid)) {
     price = Math.max(price, roundUp(bestBid + tick, tick));
   }
-  void bestAsk;
   return price;
 }
 
-/**
- * Reference price from the live book. `mid` is the neutral default. `grid` and
- * `blend` are post-V1 (the UI exposes no selector yet) and fall back to mid.
- */
 export function referencePrice(
   book: BookUpdate,
   mode: ReferencePriceMode,
@@ -195,14 +299,11 @@ export function referencePrice(
   if (bid === undefined && ask === undefined) return undefined;
   if (bid === undefined || ask === undefined) return bid ?? ask;
   if (mode === "microprice" && bidSz + askSz > 0) {
-    // Size-weighted microprice: pulls toward the heavier side.
     return (ask * bidSz + bid * askSz) / (bidSz + askSz);
   }
-  // grid/blend fall back to mid for MVP
   return (bid + ask) / 2;
 }
 
-/** Top of book helpers for the engine. */
 export function topOfBook(book: BookUpdate): {
   bestBid?: number;
   bestAsk?: number;
@@ -215,7 +316,6 @@ export function topOfBook(book: BookUpdate): {
   };
 }
 
-/** Decimal places implied by a tick/step stringifiable number (e.g. 0.1 → 1). */
 function stepDecimals(step: number): number {
   if (!(step > 0)) return 0;
   const s = step.toFixed(12).replace(/0+$/, "").replace(/\.$/, "");

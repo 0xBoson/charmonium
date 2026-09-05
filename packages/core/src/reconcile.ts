@@ -14,6 +14,8 @@ export interface DesiredQuote {
   side: OrderSide;
   price: number;
   size: number;
+  /** When set, engine places with reduceOnly (urgent flatten exit). */
+  reduceOnly?: boolean;
 }
 
 export interface RestingQuote {

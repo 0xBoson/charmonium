@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeQuotes, referencePrice, resolveLevelTickOffsets } from "../src/quoter.ts";
+import { computeQuotes, referencePrice, resolveLevelTickOffsets, reservationPrice } from "../src/quoter.ts";
 import { inventoryState } from "../src/inventory.ts";
 import { MODE_PARAMS, BIAS_PARAMS, INVENTORY_CAP_FRACTION } from "../src/params.ts";
 import type { Market, BookUpdate } from "@charmonium/shared";
@@ -230,5 +230,134 @@ describe("referencePrice", () => {
   it("falls back to a single side when the book is one-sided", () => {
     expect(referencePrice({ ...book, asks: [] }, "mid")).toBeCloseTo(99.98, 6);
     expect(referencePrice({ ...book, bids: [] }, "mid")).toBeCloseTo(100.02, 6);
+  });
+});
+
+
+describe("reservationPrice", () => {
+  it("shifts below mid when long (dev > 0)", () => {
+    expect(reservationPrice(100, 1, 0.1, 3)).toBeCloseTo(99.7, 10);
+  });
+  it("shifts above mid when short (dev < 0)", () => {
+    expect(reservationPrice(100, -1, 0.1, 3)).toBeCloseTo(100.3, 10);
+  });
+  it("equals mid when flat", () => {
+    expect(reservationPrice(100, 0, 0.1, 3)).toBe(100);
+  });
+});
+
+describe("inventory-smart quoting", () => {
+  const arcusBtc: Market = {
+    symbol: "BTC-USD",
+    baseIncrement: "0.0001",
+    quoteIncrement: "0.1",
+    maxLeverage: 40,
+    makerFeeBps: 0,
+    takerFeeBps: 2.25,
+  };
+  const mid = 80_000;
+  const tick = 0.1;
+  const deployedLocal = 100_000;
+
+  it("when long, asks hug/join touch and bids retreat", () => {
+    // |dev| ~ 0.35 → join (cap = 0.5 * 100k = 50k; size = 0.35 * 50k / mid)
+    const size = (0.35 * deployedLocal * 0.5) / mid;
+    const inv = inventoryState(size, mid, deployedLocal, BIAS_PARAMS.neutral, 0.5);
+    expect(inv.dev).toBeGreaterThan(0.25);
+    expect(inv.urgency).toBe("join");
+    expect(inv.exitSide).toBe("sell");
+    expect(inv.suppress).not.toBe("sell");
+
+    const q = computeQuotes({
+      reference: mid,
+      market: arcusBtc,
+      mode: MODE_PARAMS.normal,
+      bias: BIAS_PARAMS.neutral,
+      deployedNotional: deployedLocal,
+      inventory: inv,
+      referenceMode: "mid",
+      bestBid: mid - tick,
+      bestAsk: mid + tick,
+    });
+    const bids = q.filter((x) => x.side === "buy").map((x) => x.price);
+    const asks = q.filter((x) => x.side === "sell").map((x) => x.price);
+    expect(asks.length).toBeGreaterThan(0);
+    expect(bids.length).toBeGreaterThan(0);
+
+    const topAsk = Math.min(...asks);
+    const topBid = Math.max(...bids);
+    // Exit joins best ask
+    expect(topAsk).toBeCloseTo(mid + tick, 10);
+    // Entry (bid) is wider than flat 1-tick (reservation + urgency widen)
+    expect(mid - topBid).toBeGreaterThan(tick + 1e-9);
+  });
+
+  it("at high |dev|, exit may improve touch by 1 tick (still postOnly)", () => {
+    // cap = 0.5 * 100_000 = 50_000; size for |dev|=0.6 → 0.6*50000/80000
+    const size = (0.6 * deployedLocal * 0.5) / mid;
+    const inv2 = inventoryState(size, mid, deployedLocal, BIAS_PARAMS.neutral, 0.5);
+    expect(inv2.urgency).toBe("improve");
+    expect(inv2.reduceOnlyExit).toBe(true);
+
+    const q = computeQuotes({
+      reference: mid,
+      market: arcusBtc,
+      mode: MODE_PARAMS.normal,
+      bias: BIAS_PARAMS.neutral,
+      deployedNotional: deployedLocal,
+      inventory: inv2,
+      referenceMode: "mid",
+      bestBid: mid - tick,
+      bestAsk: mid + tick,
+    });
+    const asks = q.filter((x) => x.side === "sell");
+    expect(asks.length).toBeGreaterThan(0);
+    const topAsk = Math.min(...asks.map((x) => x.price));
+    // improve: bestAsk - tick = mid
+    expect(topAsk).toBeCloseTo(mid, 10);
+    expect(topAsk).toBeGreaterThan(mid - tick); // still above bestBid
+    expect(asks.every((a) => a.reduceOnly === true)).toBe(true);
+    // entry suppressed at improve
+    expect(q.some((x) => x.side === "buy")).toBe(false);
+  });
+
+  it("suppress never kills the exit side at hard cap", () => {
+    const capSize = (deployedLocal * 0.5) / mid;
+    const inv = inventoryState(capSize, mid, deployedLocal, BIAS_PARAMS.neutral, 0.5);
+    expect(inv.suppress).toBe("buy");
+    const q = computeQuotes({
+      reference: mid,
+      market: arcusBtc,
+      mode: MODE_PARAMS.normal,
+      bias: BIAS_PARAMS.neutral,
+      deployedNotional: deployedLocal,
+      inventory: inv,
+      referenceMode: "mid",
+      bestBid: mid - tick,
+      bestAsk: mid + tick,
+    });
+    expect(q.some((x) => x.side === "buy")).toBe(false);
+    expect(q.some((x) => x.side === "sell")).toBe(true);
+  });
+
+  it("adding side stays behind mid even when long (mild)", () => {
+    const size = (0.1 * deployedLocal * 0.5) / mid; // |dev|=0.1 mild
+    const inv = inventoryState(size, mid, deployedLocal, BIAS_PARAMS.neutral, 0.5);
+    expect(inv.urgency).toBe("mild");
+    const q = computeQuotes({
+      reference: mid,
+      market: arcusBtc,
+      mode: MODE_PARAMS.normal,
+      bias: BIAS_PARAMS.neutral,
+      deployedNotional: deployedLocal,
+      inventory: inv,
+      referenceMode: "mid",
+      bestBid: mid - tick,
+      bestAsk: mid + tick,
+    });
+    for (const quote of q) {
+      if (quote.side === "buy") expect(quote.price).toBeLessThan(mid);
+      else expect(quote.price).toBeGreaterThan(mid);
+    }
   });
 });

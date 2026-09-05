@@ -3,7 +3,14 @@ export {
   MODE_PARAMS,
   BIAS_PARAMS,
   INVENTORY_CAP_FRACTION,
+  INVENTORY_CAP_FRACTION_FEE_FREE,
+  FEE_NEAR_ZERO_BPS,
   IMBALANCE_WARN_PCT,
+  INVENTORY_SKEW_TICKS,
+  URGENCY_JOIN_DEV,
+  URGENCY_IMPROVE_DEV,
+  INVENTORY_BLEED_FRACTION,
+  resolveInventoryCapFraction,
   resolveModeParams,
   type ModeParams,
   type BiasParams,
@@ -20,8 +27,17 @@ export {
   inventoryState,
   inventorySkew,
   type InventoryState,
+  type InventoryUrgency,
+  type InventoryOpts,
 } from "./inventory.ts";
-export { computeQuotes, referencePrice, topOfBook, resolveLevelTickOffsets, type QuoteInput } from "./quoter.ts";
+export {
+  computeQuotes,
+  referencePrice,
+  topOfBook,
+  resolveLevelTickOffsets,
+  reservationPrice,
+  type QuoteInput,
+} from "./quoter.ts";
 export { evaluateRisk, drawdown, type RiskState, type RiskVerdict } from "./risk.ts";
 export {
   BotEngine,

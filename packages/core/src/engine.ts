@@ -9,7 +9,14 @@ import type {
   Unsubscribe,
 } from "@charmonium/shared";
 import type { Venue } from "@charmonium/venues";
-import { BIAS_PARAMS, INVENTORY_CAP_FRACTION, resolveModeParams } from "./params.ts";
+import {
+  BIAS_PARAMS,
+  ADVERSE_ENTRY_PAUSE_CYCLES,
+  ADVERSE_ENTRY_WIDEN_TICKS,
+  POST_FILL_RETICK_MS,
+  resolveInventoryCapFraction,
+  resolveModeParams,
+} from "./params.ts";
 import { computeQuotes, referencePrice, topOfBook } from "./quoter.ts";
 import { inventoryState } from "./inventory.ts";
 import { reconcile, type RestingQuote } from "./reconcile.ts";
@@ -43,16 +50,16 @@ interface EngineOrder extends RestingQuote {
  * BotEngine — the venue-agnostic market-making loop.
  *
  * Every refresh it reads the book, sizes a genuine two-sided ladder (quoter),
- * steers inventory toward the bias target (inventory skew), checks the risk gate,
- * and reconciles desired vs resting quotes into the minimal set of cancels +
- * places (preserving queue position). It emits lifecycle + stats events; fills
- * and positions stream to the GUI through the session's own subscriptions, so the
- * engine never double-forwards them.
+ * steers inventory toward the bias target (reservation skew + urgency), checks
+ * the risk gate, and reconciles desired vs resting quotes into the minimal set
+ * of cancels + places (preserving queue position). Fills trigger a debounced
+ * retick so skew updates immediately instead of waiting for the next refresh.
  */
 export class BotEngine {
   private readonly now: () => number;
   private config?: BotConfig;
   private timer: ReturnType<typeof setInterval> | undefined;
+  private fillRetickTimer: ReturnType<typeof setTimeout> | undefined;
   private ticking = false;
   private stopping = false;
 
@@ -75,6 +82,9 @@ export class BotEngine {
   private lastWarning: string | undefined;
   private seq = 0;
   private startedAt = 0;
+
+  /** Remaining refresh cycles to widen the entry side after an adding fill. */
+  private adverseCyclesLeft = 0;
 
   constructor(private readonly deps: BotEngineDeps) {
     this.now = deps.now ?? Date.now;
@@ -111,6 +121,10 @@ export class BotEngine {
       clearInterval(this.timer);
       this.timer = undefined;
     }
+    if (this.fillRetickTimer) {
+      clearTimeout(this.fillRetickTimer);
+      this.fillRetickTimer = undefined;
+    }
     this.unsubBook?.();
     this.unsubFills?.();
     this.unsubBook = undefined;
@@ -144,15 +158,20 @@ export class BotEngine {
       const deployedNotional = cfg.capital * cfg.leverage;
       const bias = BIAS_PARAMS[cfg.bias];
       const mode = resolveModeParams(cfg);
+      const capFraction = resolveInventoryCapFraction(
+        this.deps.market.makerFeeBps ?? 0,
+        cfg.inventoryCapFraction,
+      );
+      const unrealizedPnl =
+        this.posSize !== 0 ? (reference - this.posEntry) * this.posSize : 0;
       const inv = inventoryState(
         this.posSize,
         reference,
         deployedNotional,
         bias,
-        cfg.inventoryCapFraction ?? INVENTORY_CAP_FRACTION,
+        capFraction,
+        { unrealizedPnl, capital: cfg.capital },
       );
-      const unrealizedPnl =
-        this.posSize !== 0 ? (reference - this.posEntry) * this.posSize : 0;
 
       const risk = evaluateRisk(
         {
@@ -167,7 +186,7 @@ export class BotEngine {
       );
       if (risk.halt) {
         this.deps.emit({ type: "error", message: risk.reason ?? "Risk halt", recoverable: false });
-        this.ticking = false; // let stop() proceed without the overlap guard
+        this.ticking = false;
         await this.stop(risk.reason ?? "risk-halt");
         return;
       }
@@ -177,6 +196,9 @@ export class BotEngine {
       } else if (!risk.warning) {
         this.lastWarning = undefined;
       }
+
+      const entryWidenTicks =
+        this.adverseCyclesLeft > 0 ? ADVERSE_ENTRY_WIDEN_TICKS : 0;
 
       const { bestBid, bestAsk } = topOfBook(book);
       const desired = computeQuotes({
@@ -189,7 +211,11 @@ export class BotEngine {
         referenceMode: cfg.referenceMode,
         bestBid,
         bestAsk,
+        entryWidenTicks,
       });
+
+      // Consume one adverse-selection cycle per successful tick.
+      if (this.adverseCyclesLeft > 0) this.adverseCyclesLeft -= 1;
 
       const resting: RestingQuote[] = [...this.orders.values()].map((o) => ({
         orderId: o.orderId,
@@ -225,6 +251,7 @@ export class BotEngine {
           price: fmt(q.price, this.deps.market.quoteIncrement),
           size: fmt(q.size, this.deps.market.baseIncrement),
           postOnly: true,
+          reduceOnly: q.reduceOnly === true ? true : undefined,
           timeInForce: "GTC",
           clientOrderId: `cm-${this.startedAt}-${++this.seq}`,
         }));
@@ -259,8 +286,8 @@ export class BotEngine {
     if (f.isMaker) this.makerVolume += price * size;
     else this.takerVolume += price * size;
 
-    // Signed position + average-entry accounting for inventory & unrealized PnL.
     const signed = f.side === "buy" ? size : -size;
+    const prevSize = this.posSize;
     const sameDir = this.posSize === 0 || Math.sign(signed) === Math.sign(this.posSize);
     if (sameDir) {
       const newSize = this.posSize + signed;
@@ -280,12 +307,32 @@ export class BotEngine {
       }
     }
 
-    // Decrement the resting order's remaining; drop it when fully filled.
+    // Adverse-selection pause on the filled side only when it *added* inventory.
+    const added =
+      Math.abs(this.posSize) > Math.abs(prevSize) + 1e-12 ||
+      (prevSize === 0 && this.posSize !== 0);
+    if (added) {
+      this.adverseCyclesLeft = ADVERSE_ENTRY_PAUSE_CYCLES;
+    }
+
     const o = this.orders.get(f.orderId);
     if (o) {
       o.remaining -= size;
       if (o.remaining <= 1e-9) this.orders.delete(f.orderId);
     }
+
+    // Immediate skew update — don't wait for the next 5s refresh.
+    this.scheduleFillRetick();
+  }
+
+  private scheduleFillRetick(): void {
+    if (!this.running || this.stopping) return;
+    if (this.fillRetickTimer) clearTimeout(this.fillRetickTimer);
+    this.fillRetickTimer = setTimeout(() => {
+      this.fillRetickTimer = undefined;
+      void this.tick();
+    }, POST_FILL_RETICK_MS);
+    this.fillRetickTimer.unref?.();
   }
 
   private emitStats(imbalancePct: number, unrealizedPnl = 0): void {
@@ -302,7 +349,6 @@ export class BotEngine {
       volumeGenerated: round2(this.volume),
       feeCPM: roundCpm(cpm.feeCPM),
       allInCPM: roundCpm(cpm.allInCPM),
-      // Legacy aliases — same values as feeCPM / allInCPM.
       realizedCPM: roundCpm(cpm.feeCPM),
       netCPM: roundCpm(cpm.allInCPM),
       feesTotal: this.feesTotal.toFixed(6),
@@ -332,6 +378,11 @@ export class BotEngine {
     this.seq = 0;
     this.ticking = false;
     this.stopping = false;
+    this.adverseCyclesLeft = 0;
+    if (this.fillRetickTimer) {
+      clearTimeout(this.fillRetickTimer);
+      this.fillRetickTimer = undefined;
+    }
   }
 }
 

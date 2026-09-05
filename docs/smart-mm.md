@@ -1,0 +1,58 @@
+# Smart inventory market-making
+
+Charmonium steers inventory with a Guéant-style **reservation price** and
+**urgency tiers** on the flatten (exit) side. Goal on fee≈0 venues (Arcus): keep
+two-sided maker volume cheap — all-in CPM toward fees (~0) plus residual adverse
+selection, not inventory bleed from sitting one-sided.
+
+## Reservation skew
+
+```
+dev = clamp((netNotional − targetNotional) / capNotional, −1, 1)
+reservation = mid − dev × skewTicks × tick   # skewTicks = 3
+```
+
+When **long** (`dev > 0`), reservation sits below mid → bids retreat, asks
+tighten. Quotes are still post-only clamped.
+
+## Urgency tiers (`|dev|`)
+
+| Tier | `|dev|` | Exit (flatten) side | Entry (adding) side |
+|------|---------|---------------------|---------------------|
+| **mild** | `< 0.25` | Reservation + size skew only; stays behind/at passive floor | Behind-touch (mode innerTicks); mild size cut |
+| **join** | `0.25–0.5` | Innermost **joins best** (post-only) | Widen +1 tick; harder size cut |
+| **improve** | `> 0.5` | May **improve touch by 1 tick** if still ALO-safe; `reduceOnly` | Suppressed or very wide |
+| **force_flatten** | bleed soft-circuit | Same as improve | Suppressed |
+
+**Hard-cap suppress applies to the entry side only.** The exit/flatten side is
+never suppressed — canceling the exit and sitting on inventory was the CPM bleed
+bug.
+
+## Size skew
+
+Asymmetric lean: entry size → near `0.05×` at `|dev|=1`; exit size → up to `2×`
+base. Mild inventory still mostly size-skews; high inventory price-skews too.
+
+## Fee≈0 inventory cap
+
+When `makerFeeBps ≈ 0`, default cap is **20%** of deployed notional (vs 50% when
+fees are material). Advanced `inventoryCapFraction` overrides.
+
+## Post-fill path
+
+On fill: debounced retick (~75 ms) so skew updates immediately. Adding fills
+start a short adverse-selection pause (widen entry for ~2 refresh cycles).
+
+## Soft circuit
+
+If unrealized inventory loss exceeds ~1.5% of margin capital while `|dev| ≥ 0.25`,
+urgency jumps to `force_flatten`.
+
+## Invariants
+
+- **postOnly / ALO always** — exit improve never crosses the spread as taker.
+- **Adding side behind-touch** in Normal (and other modes’ inner offsets) —
+  do not always join BBO when adding inventory.
+- Exit/flatten **may** join or improve touch.
+
+Restart the bot after upgrading so live quotes pick up the new logic.

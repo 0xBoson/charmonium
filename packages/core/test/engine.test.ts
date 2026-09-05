@@ -305,6 +305,51 @@ describe("BotEngine", () => {
     await engine.stop("test");
   });
 
+
+  it("schedules a post-fill retick so skew updates before the next refresh", async () => {
+    const { venue, executor, engine } = setup();
+    await engine.start(CONFIG);
+    venue.pushBook(book(100));
+    await vi.advanceTimersByTimeAsync(REFRESH);
+    executor.reset();
+
+    // Small adding fill — not enough to hit hard cap, but enough to skew.
+    venue.pushFill(fill("o1", "buy", 100, 5, 0.01));
+    // Debounced retick at ~75ms — should place/cancel before full refresh.
+    await vi.advanceTimersByTimeAsync(100);
+    expect(executor.canceled.flat().length + executor.placed.flat().length).toBeGreaterThan(0);
+    await engine.stop("test");
+  });
+
+  it("uses a tighter inventory cap by default when maker fee ≈ 0", async () => {
+    const feeFreeMarket: Market = { ...MARKET, makerFeeBps: 0, takerFeeBps: 2.25 };
+    const venue = new FakeVenue();
+    const executor = new FakeExecutor();
+    const events: BotEvent[] = [];
+    const engine = new BotEngine({
+      venue,
+      executor,
+      market: feeFreeMarket,
+      emit: (e) => events.push(e),
+      now: () => 1000,
+    });
+    await engine.start(CONFIG);
+    venue.pushBook(book(100));
+    await vi.advanceTimersByTimeAsync(REFRESH);
+    executor.reset();
+
+    // deployed 10_000, fee-free cap 0.2 → 2_000 notional → 20 base @ 100.
+    // Fill 25 base → over cap → suppress buys, keep sells.
+    venue.pushFill(fill("o1", "buy", 100, 25, 0));
+    await vi.advanceTimersByTimeAsync(REFRESH);
+    expect(executor.placed.flat().some((r) => r.side === "buy")).toBe(false);
+    expect(
+      executor.canceled.flat().length > 0 ||
+        executor.placed.flat().some((r) => r.side === "sell"),
+    ).toBe(true);
+    await engine.stop("test");
+  });
+
   it("stop-loss is measured against margin capital not deployed notional", async () => {
     // capital 100, leverage 10 => deployed 1000. Stop 10% of margin = $10.
     // If wrongly measured vs deployed, threshold would be $100.
