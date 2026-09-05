@@ -1,0 +1,38 @@
+# dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# builds
+dist/
+build/
+*.tsbuildinfo
+.next/
+out/
+
+# secrets & local config — NEVER commit API keys
+.env
+.env.*
+!.env.example
+charmonium.config.json
+*.secret.json
+secrets/
+
+# logs
+*.log
+npm-debug.log*
+logs/
+
+# runtime state
+.charmonium/
+data/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# local Claude Code settings
+.claude/
+.aider*

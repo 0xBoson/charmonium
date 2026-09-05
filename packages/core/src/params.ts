@@ -1,0 +1,100 @@
+import type { ExecutionMode, DirectionalBias } from "@charmonium/shared";
+
+/**
+ * Execution mode -> quoting parameters.
+ *
+ * Modes are execution AGGRESSIVENESS (mirrors Arbital's Aggressive/Normal/Passive
+ * and Tread's fill-rate configs). They set how fast we refresh, how tight we quote,
+ * how many price levels we ladder, and the target fill probability per cycle.
+ *
+ *  - spreadBps: half-spread from reference price for the innermost level.
+ *  - refreshMs: how often the quoter re-evaluates and reprices resting orders.
+ *  - levels: number of price levels laddered on each side.
+ *  - levelStepBps: spacing between laddered levels.
+ *  - targetFillProb: heuristic fill likelihood per cycle, drives volume estimate.
+ *
+ * Tighter spread + faster refresh => more fills => more volume, but more taker
+ * risk and inventory churn. Passive => fewer fills, lowest CPM, least churn.
+ */
+export interface ModeParams {
+  spreadBps: number;
+  refreshMs: number;
+  levels: number;
+  levelStepBps: number;
+  targetFillProb: number; // 0..1 per refresh cycle (heuristic)
+}
+
+// `targetFillProb` is read ONLY by the volume estimator (never by the live
+// quoter — that sizes off PER_LEVEL_FRACTION), so it's the free knob for
+// calibrating the expected-volume readout. Anchored to Arbital: $5 · 5× · 24h on
+// Normal projects ~$6.8k–10.7k, and Aggressive lands in the same believable band
+// rather than diverging multiples above it.
+export const MODE_PARAMS: Record<ExecutionMode, ModeParams> = {
+  aggressive: {
+    spreadBps: 1.5,
+    refreshMs: 2_000,
+    levels: 3,
+    levelStepBps: 1.5,
+    targetFillProb: 0.02,
+  },
+  normal: {
+    spreadBps: 4,
+    refreshMs: 5_000,
+    levels: 3,
+    levelStepBps: 3,
+    targetFillProb: 0.045,
+  },
+  passive: {
+    spreadBps: 10,
+    refreshMs: 12_000,
+    levels: 4,
+    levelStepBps: 6,
+    targetFillProb: 0.05,
+  },
+};
+
+/**
+ * Directional bias -> inventory targeting.
+ *
+ * Bias changes WHEN each side fills (skewing quote sizes / offsets), building a
+ * temporary directional position that mean-reverts to flat over the run. It does
+ * NOT change total two-sided volume — buy and sell notional still converge.
+ *
+ *  - inventoryTargetPct: desired net inventory as % of max inventory cap
+ *    (+long, -short, 0 neutral).
+ *  - buySkew / sellSkew: multipliers on each side's quoted size to lean the book.
+ *  - marginMultiplier: bias raises margin usage (docs: up to ~20% at higher bias).
+ */
+export interface BiasParams {
+  inventoryTargetPct: number; // -100..100
+  buySkew: number;
+  sellSkew: number;
+  marginMultiplier: number;
+}
+
+export const BIAS_PARAMS: Record<DirectionalBias, BiasParams> = {
+  long: {
+    inventoryTargetPct: 40,
+    buySkew: 1.25,
+    sellSkew: 0.8,
+    marginMultiplier: 1.2,
+  },
+  neutral: {
+    inventoryTargetPct: 0,
+    buySkew: 1,
+    sellSkew: 1,
+    marginMultiplier: 1,
+  },
+  short: {
+    inventoryTargetPct: -40,
+    buySkew: 0.8,
+    sellSkew: 1.25,
+    marginMultiplier: 1.2,
+  },
+};
+
+/** Inventory cap as a fraction of deployed notional before the quoter one-sides. */
+export const INVENTORY_CAP_FRACTION = 0.5;
+
+/** Net-exposure imbalance (% of deployed) beyond which we flag "unbalanced". */
+export const IMBALANCE_WARN_PCT = 15;

@@ -1,0 +1,230 @@
+import { z } from "zod";
+
+// ===== Bot config & UI state =====
+
+export const ExecutionMode = z.enum(["aggressive", "normal", "passive"]);
+export type ExecutionMode = z.infer<typeof ExecutionMode>;
+
+export const DirectionalBias = z.enum(["long", "neutral", "short"]);
+export type DirectionalBias = z.infer<typeof DirectionalBias>;
+
+export const ReferencePriceMode = z.enum(["mid", "microprice", "grid", "blend"]);
+export type ReferencePriceMode = z.infer<typeof ReferencePriceMode>;
+
+export const BotConfigSchema = z.object({
+  venue: z.string(), // "ondo"
+  market: z.string(), // "AAPL-USD.P"
+  mode: ExecutionMode,
+  bias: DirectionalBias,
+  referenceMode: ReferencePriceMode,
+  capital: z.number().positive(), // USDC
+  leverage: z.number().int().positive().default(1),
+  budgetCap: z.number().positive().optional(),
+  stopLossPercent: z.number().min(0).max(100).optional(),
+  spreadBps: z.number().positive().optional(),
+  levels: z.number().int().positive().optional(),
+  refreshMs: z.number().int().positive().optional(),
+  requoteTolTicks: z.number().positive().optional(),
+  inventoryCapFraction: z.number().min(0.05).max(1).optional(),
+  fundingBiasCoeff: z.number().optional(),
+  fundingCircuitBreaker: z.boolean().optional(),
+  dryRunCycles: z.number().int().min(0).optional(),
+  durationHours: z.number().positive().optional(),
+});
+export type BotConfig = z.infer<typeof BotConfigSchema>;
+
+// ===== Market data (from Venue.getMarkets) =====
+
+export const MarketSchema = z.object({
+  symbol: z.string(), // "AAPL-USD.P"
+  displayName: z.string().optional(), // "Apple" / "Bitcoin"
+  category: z.string().optional(), // "Stock" | "Crypto" | "Commodity" | "ETF" | "Index"
+  baseIncrement: z.string(), // "0.01" — min size step
+  quoteIncrement: z.string(), // "0.01" — min price step
+  maxLeverage: z.number().positive(),
+  makerFeeBps: z.number(), // 1 = 0.01%
+  takerFeeBps: z.number(),
+  isClosed: z.boolean().optional(),
+  fundingRate: z.number().optional(),
+});
+export type Market = z.infer<typeof MarketSchema>;
+
+// ===== Order request (to Venue.placeOrders) =====
+
+export const OrderSideSchema = z.enum(["buy", "sell"]);
+export type OrderSide = z.infer<typeof OrderSideSchema>;
+
+export const OrderTypeSchema = z.enum(["limit", "market"]);
+export type OrderType = z.infer<typeof OrderTypeSchema>;
+
+export const TimeInForceSchema = z.enum(["GTC", "IOC"]);
+export type TimeInForce = z.infer<typeof TimeInForceSchema>;
+
+export const OrderReqSchema = z.object({
+  side: OrderSideSchema,
+  market: z.string(),
+  type: OrderTypeSchema.default("limit"),
+  price: z.string().optional(), // required for limit, omit for market
+  size: z.string().optional(), // base qty
+  quoteSize: z.string().optional(), // only for market buy
+  timeInForce: TimeInForceSchema.optional(),
+  postOnly: z.boolean().optional(),
+  reduceOnly: z.boolean().optional(),
+  clientOrderId: z.string().max(64).optional(),
+  tag: z.string().optional(),
+});
+export type OrderReq = z.infer<typeof OrderReqSchema>;
+
+// ===== Order ack (from Venue.placeOrders) =====
+
+export const OrderAckSchema = z.object({
+  orderId: z.string(),
+  clientOrderId: z.string().optional(),
+  status: z.string(), // "open" | "pending" | "fullyFilled" | "canceled" | "untriggered"
+  error: z.string().optional(),
+});
+export type OrderAck = z.infer<typeof OrderAckSchema>;
+
+// ===== Open order (from Venue.getOpenOrders / subscribeOrders) =====
+
+export const OpenOrderSchema = z.object({
+  orderId: z.string(),
+  clientOrderId: z.string().optional(),
+  market: z.string(),
+  side: OrderSideSchema,
+  price: z.string(),
+  size: z.string(), // original size
+  filledSize: z.string().optional(),
+  status: z.string(), // "open" | "pending" | "partiallyFilled" | "canceled" | "fullyFilled"
+  postOnly: z.boolean().optional(),
+  reduceOnly: z.boolean().optional(),
+  createdAt: z.number().optional(), // ms
+});
+export type OpenOrder = z.infer<typeof OpenOrderSchema>;
+
+// ===== Fill (from Venue.subscribeFills) =====
+
+export const FillSchema = z.object({
+  fillId: z.string(),
+  orderId: z.string(),
+  market: z.string(),
+  side: OrderSideSchema,
+  price: z.string(),
+  size: z.string(),
+  fee: z.string(), // USDC, negative = rebate (won't happen on Ondo)
+  isMaker: z.boolean(),
+  timestamp: z.number(), // ms
+  pnl: z.string().optional(),
+});
+export type Fill = z.infer<typeof FillSchema>;
+
+// ===== Position (from Venue.subscribePositions) =====
+
+export const PositionSchema = z.object({
+  market: z.string(),
+  size: z.string(), // signed: + long, - short
+  entryPrice: z.string(),
+  markPrice: z.string(),
+  unrealizedPnl: z.string(),
+  leverage: z.number(),
+  liquidationPrice: z.string().optional(),
+});
+export type Position = z.infer<typeof PositionSchema>;
+
+// ===== Book (from Venue.subscribeBook) =====
+
+export const BookLevelSchema = z.tuple([z.string(), z.string()]); // [price, size]
+export type BookLevel = z.infer<typeof BookLevelSchema>;
+
+export const BookUpdateSchema = z.object({
+  market: z.string(),
+  bids: z.array(BookLevelSchema), // sorted desc
+  asks: z.array(BookLevelSchema), // sorted asc
+  timestamp: z.number(),
+});
+export type BookUpdate = z.infer<typeof BookUpdateSchema>;
+
+// ===== Engine events (server -> web WS) =====
+
+export const BotEventSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("started"),
+    config: BotConfigSchema,
+  }),
+  z.object({
+    type: z.literal("stopped"),
+    reason: z.string(),
+  }),
+  z.object({
+    type: z.literal("fill"),
+    fill: FillSchema,
+  }),
+  z.object({
+    type: z.literal("position"),
+    position: PositionSchema,
+  }),
+  z.object({
+    type: z.literal("stats"),
+    volumeGenerated: z.number(),
+    realizedCPM: z.number(),
+    netCPM: z.number(),
+    feesTotal: z.string(),
+    realizedPnl: z.string(),
+    unrealizedPnl: z.string(),
+    makerFraction: z.number(),
+    churnRate: z.number(),
+    openOrders: z.number(),
+    inventoryImbalancePct: z.number(),
+  }),
+  z.object({
+    type: z.literal("error"),
+    message: z.string(),
+    recoverable: z.boolean(),
+  }),
+]);
+export type BotEvent = z.infer<typeof BotEventSchema>;
+
+// ===== Volume/CPM estimation (pure fn input/output) =====
+
+export const EstimateInputSchema = z.object({
+  capital: z.number().positive(),
+  leverage: z.number().int().positive(),
+  mode: ExecutionMode,
+  makerFeeBps: z.number(),
+  takerFeeBps: z.number(),
+  durationHours: z.number().positive().default(24),
+});
+export type EstimateInput = z.infer<typeof EstimateInputSchema>;
+
+export const EstimateOutputSchema = z.object({
+  expectedVolume: z.number(), // USDC — mid of the projected band
+  expectedVolumeLow: z.number(), // USDC — low end of the confidence band
+  expectedVolumeHigh: z.number(), // USDC — high end of the confidence band
+  estimatedCPM: z.number(), // $/1M
+  turnoverPerHour: z.number(), // x capital
+});
+export type EstimateOutput = z.infer<typeof EstimateOutputSchema>;
+
+export const MetricsSchema = z.object({
+  volume: z.number(),
+  feesTotal: z.number(),
+  realizedCPM: z.number(),
+  netCPM: z.number(),
+  unrealizedPnl: z.number(),
+  realizedPnl: z.number(),
+  makerFraction: z.number(),
+  churnRate: z.number(),
+  openOrders: z.number(),
+  inventoryImbalancePct: z.number(),
+});
+export type Metrics = z.infer<typeof MetricsSchema>;
+
+export const VenueDescriptorSchema = z.object({
+  kind: z.string(),
+  label: z.string(),
+  auth: z.enum(["none", "apiKey", "wallet"]),
+  supported: z.boolean(),
+  live: z.boolean(),
+  note: z.string().optional(),
+});
+export type VenueDescriptor = z.infer<typeof VenueDescriptorSchema>;

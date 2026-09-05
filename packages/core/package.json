@@ -1,0 +1,19 @@
+{
+  "name": "@charmonium/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@charmonium/shared": "*",
+    "@charmonium/venues": "*"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.0"
+  }
+}

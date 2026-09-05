@@ -1,0 +1,109 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { EventHub } from "../src/hub.ts";
+import { VenueSession } from "../src/session.ts";
+import type { Market, BotConfig } from "@charmonium/shared";
+
+/**
+ * The M3 paper gate, end-to-end through the real server session + engine +
+ * PaperVenue. Fake timers accelerate ~60s of quoting into milliseconds. Asserts
+ * the properties that make paper trustworthy: genuine two-sided volume, capped
+ * inventory, an all-maker realized CPM matching the estimator floor, and a
+ * verified-flat stop.
+ */
+
+const BTC: Market = {
+  symbol: "BTC-USD.P",
+  displayName: "Bitcoin",
+  category: "Crypto",
+  baseIncrement: "0.0001",
+  quoteIncrement: "0.1",
+  maxLeverage: 20,
+  makerFeeBps: 1.5,
+  takerFeeBps: 3.5,
+};
+
+const CONFIG: BotConfig = {
+  venue: "paper",
+  market: "BTC-USD.P",
+  mode: "aggressive", // refreshMs 2000, tightest quoting
+  bias: "neutral",
+  referenceMode: "mid",
+  capital: 10_000,
+  leverage: 1,
+};
+
+interface StreamMsg {
+  kind: string;
+  channel?: string;
+  data?: unknown;
+  event?: { type: string; [k: string]: unknown };
+}
+
+describe("paper bot gate", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("runs a genuine two-sided session and stops verified flat", async () => {
+    const hub = new EventHub();
+    const msgs: StreamMsg[] = [];
+    hub.addClient({ send: (d) => msgs.push(JSON.parse(d) as StreamMsg) });
+
+    const session = new VenueSession(hub);
+    await session.connectPaper({
+      markets: [BTC], // avoid the network; use real-shaped increments/fees
+      tickMs: 50,
+      volBps: 15,
+      capital: 10_000,
+      seed: 123,
+    });
+    expect(session.kind).toBe("paper");
+
+    await session.startBot(CONFIG);
+    expect(session.botRunning).toBe(true);
+
+    // ~60s of accelerated ticks.
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    // Fills seen on the stream, split by side.
+    const fills = msgs
+      .filter((m) => m.kind === "stream" && m.channel === "fills")
+      .map((m) => m.data as { side: string; price: string; size: string; isMaker: boolean });
+    expect(fills.length).toBeGreaterThan(0);
+
+    let buyVol = 0;
+    let sellVol = 0;
+    for (const f of fills) {
+      expect(f.isMaker).toBe(true); // maker-only, never taker
+      const notional = Number(f.price) * Number(f.size);
+      if (f.side === "buy") buyVol += notional;
+      else sellVol += notional;
+    }
+    // Genuinely two-sided: both sides trade.
+    expect(buyVol).toBeGreaterThan(0);
+    expect(sellVol).toBeGreaterThan(0);
+
+    // Latest stats: all-maker CPM at the estimator floor, capped inventory.
+    const stats = [...msgs]
+      .reverse()
+      .find((m) => m.kind === "bot" && m.event?.type === "stats")?.event as
+      | { volumeGenerated: number; realizedCPM: number; inventoryImbalancePct: number }
+      | undefined;
+    expect(stats).toBeDefined();
+    if (stats) {
+      expect(stats.volumeGenerated).toBeGreaterThan(0);
+      // Every fill is maker at 1.5bps => 150 $/1M, matching the estimator.
+      expect(stats.realizedCPM).toBeCloseTo(150, 1);
+      // Inventory cap is 50% of deployed; allow a single-fill overshoot.
+      expect(stats.inventoryImbalancePct).toBeLessThan(70);
+    }
+
+    // Stop => engine cancels + kill switch verifies no resting orders remain.
+    const result = await session.stopBot();
+    expect(result.verified).toBe(true);
+    expect(result.remaining).toBe(0);
+    expect(session.botRunning).toBe(false);
+    expect(await session.getOpenOrders()).toHaveLength(0);
+
+    await session.disconnect();
+  });
+});

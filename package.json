@@ -1,0 +1,29 @@
+{
+  "name": "charmonium",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Charmonium \u2014 multi-DEX market-making dapp optimizing cost per million volume (CPM)",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run typecheck",
+    "typecheck": "npm run typecheck -ws --if-present",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "dev": "concurrently -n server,web -c cyan,magenta npm:dev:server npm:dev:web",
+    "dev:server": "npm -w @charmonium/server run dev",
+    "dev:web": "npm -w @charmonium/web run dev"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "concurrently": "^9.0.0",
+    "tsx": "^4.23.5",
+    "typescript": "^5.5.0",
+    "vitest": "^2.0.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
