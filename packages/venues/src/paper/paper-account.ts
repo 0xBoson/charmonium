@@ -24,6 +24,9 @@ export interface PaperFillInput {
   price: number;
   size: number;
   makerFeeBps: number;
+  /** When set, fee uses this rate instead of makerFeeBps (taker flatten). */
+  takerFeeBps?: number;
+  isMaker?: boolean;
   timestamp: number;
 }
 
@@ -48,7 +51,11 @@ export class PaperAccount {
 
     const signed = input.side === "buy" ? input.size : -input.size;
     const notional = input.price * input.size;
-    const fee = (notional * input.makerFeeBps) / 10_000;
+    const isMaker = input.isMaker !== false && input.takerFeeBps === undefined;
+    const feeBps = isMaker
+      ? input.makerFeeBps
+      : (input.takerFeeBps ?? input.makerFeeBps);
+    const fee = (notional * feeBps) / 10_000;
     this.feesTotal += fee;
 
     let realized = 0;
@@ -91,10 +98,27 @@ export class PaperAccount {
       price: String(input.price),
       size: String(input.size),
       fee: fee.toFixed(6),
-      isMaker: true,
+      isMaker,
       timestamp: input.timestamp,
       pnl: realized !== 0 ? realized.toFixed(6) : undefined,
     };
+  }
+
+
+  /**
+   * Test/helper: set absolute inventory without going through the fill stream.
+   * Used by flatten-on-stop tests to seed residual perp size.
+   */
+  forcePosition(market: string, size: number, entryPrice: number): void {
+    if (!Number.isFinite(size) || size === 0) {
+      this.positions.delete(market);
+      return;
+    }
+    this.positions.set(market, {
+      size,
+      entryPrice: entryPrice > 0 ? entryPrice : 0,
+      realizedPnl: this.positions.get(market)?.realizedPnl ?? 0,
+    });
   }
 
   netSize(market: string): number {

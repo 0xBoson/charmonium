@@ -4,6 +4,7 @@ import {
   type VenueEnv,
   type VenueKind,
   type PaperVenueOptions,
+  type PaperVenue,
 } from "@charmonium/venues";
 import { BotEngine } from "@charmonium/core";
 import type {
@@ -15,6 +16,7 @@ import type {
   OrderReq,
   OrderAck,
   BotConfig,
+  OrderSide,
 } from "@charmonium/shared";
 import type { EventHub } from "./hub.ts";
 import { OrderRegistry, type TrackedOrder } from "./orders.ts";
@@ -24,6 +26,12 @@ import {
   toVenueCredentials,
   type StoredCredentials,
 } from "./config.ts";
+import {
+  appendRunStart,
+  classifyEndReason,
+  finalizeRun,
+  newRunId,
+} from "./runs.ts";
 
 /** Dead Man's Switch timeout — the venue auto-cancels if no heartbeat in this window. */
 const DMS_TIMEOUT_SEC = 30;
@@ -45,6 +53,11 @@ export class VenueSession {
   private positionUnsub?: () => void;
   private orderUnsub?: () => void;
   private dmsArmed = false;
+  private activeRunId?: string;
+  private runStartedAt = 0;
+  private endingRun = false;
+  /** True while stopBot drives kill+flatten (skip emit-callback duplicate). */
+  private sessionStopping = false;
   readonly registry = new OrderRegistry();
 
   constructor(private readonly hub: EventHub) {}
@@ -195,6 +208,7 @@ export class VenueSession {
   async disconnect(): Promise<void> {
     if (this.engine) {
       await this.engine.stop("disconnect").catch(() => {});
+      await this.endActiveRun("disconnect").catch(() => {});
       this.engine = undefined;
       this.botConfig = undefined;
     }
@@ -286,10 +300,10 @@ export class VenueSession {
   }
 
   /**
-   * Place orders with hard safety rails: postOnly is forced on (we never take
-   * liquidity — that's the whole min-CPM thesis and it prevents an accidental
-   * market order), and every order must name a known market. Each order is
-   * tracked in the registry before and after the venue ack.
+   * Place orders with hard safety rails.
+   * Normal path: postOnly forced on (we never take liquidity while quoting).
+   * Flatten path: reduceOnly + IOC/FOK with postOnly=false is allowed so
+   * stop/kill/force_flatten can guarantee exit.
    */
   async placeOrders(reqs: OrderReq[]): Promise<OrderAck[]> {
     const venue = this.requireVenue();
@@ -300,6 +314,25 @@ export class VenueSession {
       if (!known.has(r.market)) {
         throw new Error(`unknown market: ${r.market}`);
       }
+      const tif = (r.timeInForce ?? "GTC").toUpperCase();
+      const isFlatten =
+        r.reduceOnly === true &&
+        r.postOnly === false &&
+        (tif === "IOC" || tif === "FOK" || r.type === "market");
+
+      if (isFlatten) {
+        if (!(Number(r.size) > 0)) {
+          throw new Error("flatten order requires size");
+        }
+        return {
+          ...r,
+          type: r.type === "market" ? "market" : "limit",
+          postOnly: false,
+          reduceOnly: true,
+          timeInForce: tif === "FOK" ? "FOK" : "IOC",
+        };
+      }
+
       if ((r.type ?? "limit") !== "limit" || !r.price) {
         throw new Error("only postOnly limit orders are allowed");
       }
@@ -321,39 +354,175 @@ export class VenueSession {
   }
 
   /**
-   * KILL SWITCH: cancel every resting order immediately, then verify against a
-   * fresh venue snapshot. Throws if anything is still resting so the caller
-   * (and the operator) knows the account isn't actually flat.
+   * Close residual perp inventory with reduce-only IOC through the touch.
+   * Protective price stays within ~9% of mark (Arcus 10% band).
+   * Retries once if still open after the first attempt.
    */
-  async killAll(): Promise<{ verified: boolean; remaining: number }> {
+  async flattenPosition(market?: string): Promise<{
+    flat: boolean;
+    closed: string[];
+    remaining: Array<{ market: string; size: string }>;
+  }> {
     const venue = this.requireVenue();
+    const closed: string[] = [];
+
+    const attemptClose = async (): Promise<Position[]> => {
+      const positions = await venue.getPositions();
+      const targets = positions.filter((p) => {
+        const sz = Number(p.size);
+        if (!(Math.abs(sz) > 1e-12)) return false;
+        if (market && p.market !== market) return false;
+        return true;
+      });
+
+      for (const p of targets) {
+        const size = Math.abs(Number(p.size));
+        const mark = Number(p.markPrice) || 0;
+        if (!(size > 0) || !(mark > 0)) continue;
+
+        const side: OrderSide = Number(p.size) > 0 ? "sell" : "buy";
+        // Aggressive through-touch within 10% mark band.
+        const protective =
+          side === "sell" ? mark * 0.91 : mark * 1.09;
+
+        // Prefer limit IOC with protective price; venue may fill at better touch.
+        const markets = await this.getMarkets();
+        const meta = markets.find((m) => m.symbol === p.market);
+        const quoteInc = meta?.quoteIncrement ?? "0.01";
+        const baseInc = meta?.baseIncrement ?? "0.0001";
+        const px = formatInc(protective, quoteInc);
+        const sz = formatInc(size, baseInc);
+
+        try {
+          await this.placeOrders([
+            {
+              side,
+              market: p.market,
+              type: "limit",
+              price: px,
+              size: sz,
+              postOnly: false,
+              reduceOnly: true,
+              timeInForce: "IOC",
+              clientOrderId: `flat-${Date.now()}-${p.market}`.slice(0, 64),
+              tag: "flatten",
+            },
+          ]);
+          closed.push(p.market);
+        } catch (e) {
+          this.hub.emit({
+            type: "error",
+            message: `flatten ${p.market} failed: ${(e as Error).message}`,
+            recoverable: true,
+          });
+        }
+      }
+
+      return venue.getPositions();
+    };
+
+    let after = await attemptClose();
+    let remaining = after.filter((p) => {
+      const sz = Number(p.size);
+      if (!(Math.abs(sz) > 1e-12)) return false;
+      if (market && p.market !== market) return false;
+      return true;
+    });
+
+    if (remaining.length > 0) {
+      // Retry once
+      after = await attemptClose();
+      remaining = after.filter((p) => {
+        const sz = Number(p.size);
+        if (!(Math.abs(sz) > 1e-12)) return false;
+        if (market && p.market !== market) return false;
+        return true;
+      });
+    }
+
+    const flat = remaining.length === 0;
+    if (flat) {
+      this.hub.emit({
+        type: "stopped",
+        reason: market
+          ? `position flat (${market})`
+          : "all positions flat",
+      });
+    } else {
+      this.hub.emit({
+        type: "error",
+        message: `flatten incomplete — residual: ${remaining
+          .map((p) => `${p.market}=${p.size}`)
+          .join(", ")}`,
+        recoverable: true,
+      });
+    }
+
+    return {
+      flat,
+      closed: [...new Set(closed)],
+      remaining: remaining.map((p) => ({ market: p.market, size: p.size })),
+    };
+  }
+
+  /**
+   * KILL SWITCH: cancel every resting order, then flatten residual inventory.
+   * Verifies both orders and positions. Risk-halt / stopBot share this path.
+   */
+  async killAll(opts?: {
+    market?: string;
+    reason?: string;
+  }): Promise<{
+    verified: boolean;
+    remaining: number;
+    flat: boolean;
+  }> {
+    const venue = this.requireVenue();
+    const market = opts?.market ?? this.botConfig?.market;
+
     await venue.cancelAll();
     this.registry.markAllCanceled();
 
-    // Verify: the guaranteed-cancel gate. Re-read the venue's own order list.
+    // Verify orders cleared
     let remaining = -1;
     try {
       remaining = (await venue.getOpenOrders()).length;
     } catch {
       // If we can't read back, leave remaining unknown (-1) but DMS still guards.
     }
-    const verified = remaining === 0;
+
+    // Critical: also close residual perp inventory (stop-loss bug fix).
+    let flat = true;
+    try {
+      const result = await this.flattenPosition(market);
+      flat = result.flat;
+    } catch (e) {
+      flat = false;
+      this.hub.emit({
+        type: "error",
+        message: `flatten after kill failed: ${(e as Error).message}`,
+        recoverable: true,
+      });
+    }
+
+    const verified = remaining === 0 && flat;
+    const reason = opts?.reason ?? "kill switch";
     if (verified) {
       this.hub.emit({
         type: "stopped",
-        reason: "kill switch — all orders canceled",
+        reason: `${reason} — orders canceled, positions flat`,
       });
     } else {
       this.hub.emit({
         type: "error",
         message:
           remaining < 0
-            ? "kill switch sent; could not verify (Dead Man's Switch still armed)"
-            : `kill switch sent but ${remaining} order(s) still resting`,
+            ? `${reason}: could not verify orders (DMS still armed); flat=${flat}`
+            : `${reason}: ${remaining} order(s) resting, flat=${flat}`,
         recoverable: true,
       });
     }
-    return { verified, remaining };
+    return { verified, remaining, flat };
   }
 
   // ---- Bot lifecycle (M3) ----
@@ -380,17 +549,52 @@ export class VenueSession {
       (venue as { setLeverage(l: number): void }).setLeverage(config.leverage);
     }
 
+    const runId = newRunId();
+    const startedAt = Date.now();
+    this.activeRunId = runId;
+    this.runStartedAt = startedAt;
+    await appendRunStart({
+      id: runId,
+      startedAt,
+      config,
+      venue: this.kind ?? config.venue,
+    }).catch((e) => {
+      this.hub.emit({
+        type: "error",
+        message: `run history start failed: ${(e as Error).message}`,
+        recoverable: true,
+      });
+    });
+
     const engine = new BotEngine({
       venue,
       executor: this, // VenueSession IS the QuoteExecutor
       market,
       emit: (e) => {
         this.hub.emit(e);
-        // Risk-halt (and any engine self-stop) must fully flatten the session.
-        if (e.type === "stopped" && this.engine && !this.engine.running) {
+        // Risk-halt / engine self-stop: flatten + record run.
+        // skip when stopBot() owns the teardown (sessionStopping).
+        if (
+          e.type === "stopped" &&
+          this.engine &&
+          !this.engine.running &&
+          !this.sessionStopping
+        ) {
+          const reason = e.reason;
+          const eng = this.engine;
           this.engine = undefined;
           this.botConfig = undefined;
-          void this.killAll().catch(() => {});
+          void (async () => {
+            try {
+              await this.killAll({
+                market: config.market,
+                reason,
+              });
+            } catch {
+              /* best-effort */
+            }
+            await this.endActiveRun(reason, eng).catch(() => {});
+          })();
         }
       },
     });
@@ -399,13 +603,71 @@ export class VenueSession {
     await engine.start(config);
   }
 
-  /** Stop the bot, then run the kill switch so the account is verified flat. */
-  async stopBot(reason = "operator stop"): Promise<{ verified: boolean; remaining: number }> {
-    if (this.engine) {
-      await this.engine.stop(reason);
-      this.engine = undefined;
+  /** Stop the bot, then kill+flatten so the account is verified flat. */
+  async stopBot(reason = "operator stop"): Promise<{
+    verified: boolean;
+    remaining: number;
+    flat: boolean;
+  }> {
+    this.sessionStopping = true;
+    try {
+      const eng = this.engine;
+      const market = this.botConfig?.market;
+      if (this.engine) {
+        await this.engine.stop(reason);
+        this.engine = undefined;
+      }
+      this.botConfig = undefined;
+      const result = await this.killAll({ market, reason });
+      await this.endActiveRun(reason, eng).catch(() => {});
+      return result;
+    } finally {
+      this.sessionStopping = false;
     }
-    this.botConfig = undefined;
-    return this.killAll();
   }
+
+  private async endActiveRun(
+    reason: string,
+    eng?: BotEngine,
+  ): Promise<void> {
+    if (this.endingRun) return;
+    const id = this.activeRunId;
+    if (!id) return;
+    this.endingRun = true;
+    try {
+      const snap = eng?.getMetricsSnapshot();
+      const endedAt = Date.now();
+      await finalizeRun(id, {
+        endedAt,
+        reason: classifyEndReason(reason),
+        volume: snap?.volume,
+        fees: snap?.feesTotal,
+        realizedPnl: snap?.realizedPnl,
+        unrealizedPnlAtEnd: snap?.unrealizedPnl,
+        feeCPM: snap?.feeCPM,
+        allInCPM: snap?.allInCPM,
+        makerFraction: snap?.makerFraction,
+        durationSec: Math.max(0, (endedAt - this.runStartedAt) / 1000),
+        maxInventoryPct: snap?.maxInventoryPct,
+      });
+    } finally {
+      this.activeRunId = undefined;
+      this.runStartedAt = 0;
+      this.endingRun = false;
+    }
+  }
+
+  /** Paper test helper — seed inventory on the connected paper venue. */
+  forcePaperPosition(market: string, size: number, entryPrice?: number): void {
+    const venue = this.requireVenue();
+    if (venue.id !== "paper" || !("forcePosition" in venue)) {
+      throw new Error("forcePaperPosition only works on paper venue");
+    }
+    (venue as PaperVenue).forcePosition(market, size, entryPrice);
+  }
+}
+
+function formatInc(value: number, increment: string): string {
+  const decimals = (increment.split(".")[1] ?? "").length;
+  return value.toFixed(decimals);
 }

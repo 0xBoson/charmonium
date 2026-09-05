@@ -3,11 +3,15 @@
 import { useApp } from "../lib/store";
 import { clsx } from "./clsx";
 
+export type AppTab = "desk" | "history";
+
 interface Props {
   onManageKey: () => void;
+  tab: AppTab;
+  onTab: (t: AppTab) => void;
 }
 
-export function AppChrome({ onManageKey }: Props) {
+export function AppChrome({ onManageKey, tab, onTab }: Props) {
   const health = useApp((s) => s.health);
   const streamUp = useApp((s) => s.streamUp);
   const botRunning = useApp((s) => s.botRunning);
@@ -37,8 +41,30 @@ export function AppChrome({ onManageKey }: Props) {
               MM desk · min all-in CPM
             </div>
           </div>
+          <nav className="ml-4 flex items-center gap-0.5 rounded border border-line bg-charcoal-800/60 p-0.5">
+            {(
+              [
+                ["desk", "Desk"],
+                ["history", "History"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => onTab(id)}
+                className={clsx(
+                  "rounded px-2.5 py-1 text-2xs font-semibold uppercase tracking-wider transition-colors",
+                  tab === id
+                    ? "bg-blue/20 text-blue"
+                    : "text-ink-faint hover:text-ink-dim",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
           {botRunning && (
-            <span className="ml-2 flex items-center gap-1.5 rounded border border-mint/40 bg-mint/10 px-2 py-0.5 text-2xs font-semibold uppercase tracking-wider text-mint">
+            <span className="ml-1 flex items-center gap-1.5 rounded border border-mint/40 bg-mint/10 px-2 py-0.5 text-2xs font-semibold uppercase tracking-wider text-mint">
               <span className="relative flex h-1.5 w-1.5">
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-mint/50" />
                 <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-mint" />

@@ -7,6 +7,7 @@ import type {
   BookUpdate,
   Fill,
   Unsubscribe,
+  OrderSide,
 } from "@charmonium/shared";
 import type { Venue } from "@charmonium/venues";
 import {
@@ -14,6 +15,11 @@ import {
   ADVERSE_ENTRY_PAUSE_CYCLES,
   ADVERSE_ENTRY_WIDEN_TICKS,
   POST_FILL_RETICK_MS,
+  MARKOUT_WINDOW_MS,
+  MARKOUT_TOXIC_TICKS,
+  MARKOUT_ENTRY_WIDEN_TICKS,
+  MARKOUT_ENTRY_PAUSE_CYCLES,
+  DRIFT_REQUOTE_TICKS,
   resolveInventoryCapFraction,
   resolveModeParams,
 } from "./params.ts";
@@ -28,6 +34,9 @@ import { computeCpmMetrics, roundCpm } from "./cpm.ts";
  * VenueSession, which forces postOnly + records every order in the authoritative
  * OrderRegistry — so the engine never touches the venue's write path directly and
  * there is exactly one order ledger.
+ *
+ * Flatten / force_flatten may send reduce-only IOC (postOnly false) through the
+ * same placeOrders port — the session allows that path explicitly.
  */
 export interface QuoteExecutor {
   placeOrders(reqs: OrderReq[]): Promise<OrderAck[]>;
@@ -44,6 +53,12 @@ export interface BotEngineDeps {
 
 interface EngineOrder extends RestingQuote {
   remaining: number;
+}
+
+interface PendingMarkout {
+  side: OrderSide;
+  midAtFill: number;
+  dueAt: number;
 }
 
 /**
@@ -82,9 +97,17 @@ export class BotEngine {
   private lastWarning: string | undefined;
   private seq = 0;
   private startedAt = 0;
+  private maxInventoryPct = 0;
 
   /** Remaining refresh cycles to widen the entry side after an adding fill. */
   private adverseCyclesLeft = 0;
+  /** Extra widen from toxic markout. */
+  private markoutWidenTicks = 0;
+  /** Entry pause cycles after toxic markout. */
+  private markoutPauseLeft = 0;
+  private readonly pendingMarkouts: PendingMarkout[] = [];
+  /** Previous reference for drift detection. */
+  private lastReference: number | undefined;
 
   constructor(private readonly deps: BotEngineDeps) {
     this.now = deps.now ?? Date.now;
@@ -92,6 +115,50 @@ export class BotEngine {
 
   get running(): boolean {
     return this.timer !== undefined;
+  }
+
+  /** Snapshot for session run history. */
+  getMetricsSnapshot(): {
+    volume: number;
+    feesTotal: number;
+    realizedPnl: number;
+    unrealizedPnl: number;
+    feeCPM: number;
+    allInCPM: number;
+    makerFraction: number;
+    maxInventoryPct: number;
+    inventoryImbalancePct: number;
+  } {
+    const reference =
+      this.lastBook !== undefined
+        ? referencePrice(this.lastBook, this.config?.referenceMode ?? "microprice")
+        : undefined;
+    const unrealizedPnl =
+      this.posSize !== 0 && reference !== undefined && reference > 0
+        ? (reference - this.posEntry) * this.posSize
+        : 0;
+    const cpm = computeCpmMetrics({
+      volume: this.volume,
+      feesTotal: this.feesTotal,
+      realizedPnl: this.realizedPnl,
+      unrealizedPnl,
+    });
+    const deployed = (this.config?.capital ?? 0) * (this.config?.leverage ?? 1);
+    const imbalancePct =
+      deployed > 0 && reference !== undefined
+        ? (Math.abs(this.posSize * reference) / deployed) * 100
+        : 0;
+    return {
+      volume: this.volume,
+      feesTotal: this.feesTotal,
+      realizedPnl: this.realizedPnl,
+      unrealizedPnl,
+      feeCPM: cpm.feeCPM,
+      allInCPM: cpm.allInCPM,
+      makerFraction: this.volume > 0 ? this.makerVolume / this.volume : 1,
+      maxInventoryPct: this.maxInventoryPct,
+      inventoryImbalancePct: imbalancePct,
+    };
   }
 
   async start(config: BotConfig): Promise<void> {
@@ -152,8 +219,24 @@ export class BotEngine {
       const cfg = this.config;
       if (!book) return;
 
-      const reference = referencePrice(book, cfg.referenceMode);
+      // Default fair value = microprice when sizes available; config can force mid.
+      const refMode = cfg.referenceMode ?? "microprice";
+      const reference = referencePrice(book, refMode);
       if (reference === undefined || !(reference > 0)) return;
+
+      const tickSize = Number(this.deps.market.quoteIncrement) || 0.01;
+
+      // Drift guard: mid jumped > N ticks since last refresh → cancel+requote now.
+      let forceFullRequote = false;
+      if (this.lastReference !== undefined && tickSize > 0) {
+        const jumpTicks = Math.abs(reference - this.lastReference) / tickSize;
+        if (jumpTicks >= DRIFT_REQUOTE_TICKS) {
+          forceFullRequote = true;
+        }
+      }
+      this.lastReference = reference;
+
+      this.processMarkouts(reference, tickSize);
 
       const deployedNotional = cfg.capital * cfg.leverage;
       const bias = BIAS_PARAMS[cfg.bias];
@@ -172,6 +255,9 @@ export class BotEngine {
         capFraction,
         { unrealizedPnl, capital: cfg.capital },
       );
+      if (inv.imbalancePct > this.maxInventoryPct) {
+        this.maxInventoryPct = inv.imbalancePct;
+      }
 
       const risk = evaluateRisk(
         {
@@ -198,7 +284,17 @@ export class BotEngine {
       }
 
       const entryWidenTicks =
-        this.adverseCyclesLeft > 0 ? ADVERSE_ENTRY_WIDEN_TICKS : 0;
+        (this.adverseCyclesLeft > 0 ? ADVERSE_ENTRY_WIDEN_TICKS : 0) +
+        this.markoutWidenTicks;
+
+      // Optional short entry pause after toxic markout.
+      let inventoryForQuotes = inv;
+      if (this.markoutPauseLeft > 0 && inv.entrySide) {
+        inventoryForQuotes = {
+          ...inv,
+          suppress: inv.suppress ?? inv.entrySide,
+        };
+      }
 
       const { bestBid, bestAsk } = topOfBook(book);
       const desired = computeQuotes({
@@ -207,15 +303,19 @@ export class BotEngine {
         mode,
         bias,
         deployedNotional,
-        inventory: inv,
-        referenceMode: cfg.referenceMode,
+        inventory: inventoryForQuotes,
+        referenceMode: refMode,
         bestBid,
         bestAsk,
         entryWidenTicks,
       });
 
-      // Consume one adverse-selection cycle per successful tick.
+      // Consume adverse / markout cycles per successful tick.
       if (this.adverseCyclesLeft > 0) this.adverseCyclesLeft -= 1;
+      if (this.markoutPauseLeft > 0) this.markoutPauseLeft -= 1;
+      if (this.markoutWidenTicks > 0 && this.markoutPauseLeft <= 0) {
+        this.markoutWidenTicks = Math.max(0, this.markoutWidenTicks - 1);
+      }
 
       const resting: RestingQuote[] = [...this.orders.values()].map((o) => ({
         orderId: o.orderId,
@@ -224,10 +324,9 @@ export class BotEngine {
         size: o.remaining,
       }));
 
-      const tickSize = Number(this.deps.market.quoteIncrement) || 0.01;
       const plan = reconcile(desired, resting, {
         tickSize,
-        priceTolTicks: cfg.requoteTolTicks,
+        priceTolTicks: forceFullRequote ? 0 : cfg.requoteTolTicks,
       });
 
       if (this.dryLeft > 0) {
@@ -236,7 +335,19 @@ export class BotEngine {
         return;
       }
 
-      if (plan.cancel.length > 0) {
+      if (forceFullRequote && resting.length > 0) {
+        const ids = resting.map((r) => r.orderId);
+        this.cancelCount += ids.length;
+        await this.deps.executor.cancelOrders(ids);
+        for (const id of ids) this.orders.delete(id);
+        // Recompute plan against empty resting so we place the full desired set.
+        const fresh = reconcile(desired, [], {
+          tickSize,
+          priceTolTicks: cfg.requoteTolTicks,
+        });
+        plan.cancel = [];
+        plan.place = fresh.place;
+      } else if (plan.cancel.length > 0) {
         this.cancelCount += plan.cancel.length;
         await this.deps.executor.cancelOrders(plan.cancel);
         for (const id of plan.cancel) this.orders.delete(id);
@@ -270,10 +381,90 @@ export class BotEngine {
         });
       }
 
+      // Soft taker flatten ONLY on force_flatten urgency (not normal quoting).
+      if (inv.urgency === "force_flatten" && Math.abs(this.posSize) > 1e-12) {
+        await this.softTakerFlatten(reference, bestBid, bestAsk, tickSize);
+      }
+
       this.emitStats(inv.imbalancePct, unrealizedPnl);
     } finally {
       this.ticking = false;
     }
+  }
+
+  /**
+   * Aggressive reduce-only IOC through the touch — only for force_flatten.
+   * Protective price stays within a ~9% band of mark (Arcus 10% band).
+   */
+  private async softTakerFlatten(
+    mark: number,
+    bestBid: number | undefined,
+    bestAsk: number | undefined,
+    tickSize: number,
+  ): Promise<void> {
+    const size = Math.abs(this.posSize);
+    if (!(size > 0) || !(mark > 0)) return;
+    const side: OrderSide = this.posSize > 0 ? "sell" : "buy";
+    let px: number;
+    if (side === "sell") {
+      const touch = bestBid ?? mark;
+      px = Math.min(touch, mark * 0.91);
+    } else {
+      const touch = bestAsk ?? mark;
+      px = Math.max(touch, mark * 1.09);
+    }
+    // Snap to tick
+    px =
+      side === "sell"
+        ? Math.floor(px / tickSize) * tickSize
+        : Math.ceil(px / tickSize) * tickSize;
+    if (!(px > 0)) return;
+
+    const req: OrderReq = {
+      side,
+      market: this.deps.market.symbol,
+      type: "limit",
+      price: fmt(px, this.deps.market.quoteIncrement),
+      size: fmt(size, this.deps.market.baseIncrement),
+      postOnly: false,
+      reduceOnly: true,
+      timeInForce: "IOC",
+      clientOrderId: `cm-flat-${this.startedAt}-${++this.seq}`,
+      tag: "force_flatten",
+    };
+    try {
+      await this.deps.executor.placeOrders([req]);
+    } catch {
+      /* session kill path is the hard guarantee */
+    }
+  }
+
+  private processMarkouts(currentMid: number, tickSize: number): void {
+    const now = this.now();
+    const still: PendingMarkout[] = [];
+    for (const m of this.pendingMarkouts) {
+      if (now < m.dueAt) {
+        still.push(m);
+        continue;
+      }
+      const move = currentMid - m.midAtFill;
+      // Against a buy fill if mid dropped; against a sell fill if mid rose.
+      const adverse =
+        m.side === "buy" ? -move : move;
+      const adverseTicks = tickSize > 0 ? adverse / tickSize : 0;
+      if (adverseTicks >= MARKOUT_TOXIC_TICKS) {
+        this.markoutWidenTicks = Math.max(
+          this.markoutWidenTicks,
+          MARKOUT_ENTRY_WIDEN_TICKS,
+        );
+        this.markoutPauseLeft = Math.max(
+          this.markoutPauseLeft,
+          MARKOUT_ENTRY_PAUSE_CYCLES,
+        );
+      }
+    }
+    this.pendingMarkouts.length = 0;
+    this.pendingMarkouts.push(...still);
   }
 
   private onFill(f: Fill): void {
@@ -313,6 +504,19 @@ export class BotEngine {
       (prevSize === 0 && this.posSize !== 0);
     if (added) {
       this.adverseCyclesLeft = ADVERSE_ENTRY_PAUSE_CYCLES;
+      // Schedule markout check ~1–3s later.
+      const midAtFill =
+        this.lastBook !== undefined
+          ? referencePrice(
+              this.lastBook,
+              this.config?.referenceMode ?? "microprice",
+            ) ?? price
+          : price;
+      this.pendingMarkouts.push({
+        side: f.side,
+        midAtFill,
+        dueAt: this.now() + MARKOUT_WINDOW_MS,
+      });
     }
 
     const o = this.orders.get(f.orderId);
@@ -379,6 +583,11 @@ export class BotEngine {
     this.ticking = false;
     this.stopping = false;
     this.adverseCyclesLeft = 0;
+    this.markoutWidenTicks = 0;
+    this.markoutPauseLeft = 0;
+    this.pendingMarkouts.length = 0;
+    this.lastReference = undefined;
+    this.maxInventoryPct = 0;
     if (this.fillRetickTimer) {
       clearTimeout(this.fillRetickTimer);
       this.fillRetickTimer = undefined;

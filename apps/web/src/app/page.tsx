@@ -4,17 +4,19 @@ import { useState } from "react";
 import { useLiveData } from "../lib/useLiveData";
 import { useApp } from "../lib/store";
 import { api } from "../lib/api";
-import { AppChrome } from "../components/AppChrome";
+import { AppChrome, type AppTab } from "../components/AppChrome";
 import { SetupForm } from "../components/SetupForm";
 import { AnalyticsRail } from "../components/AnalyticsRail";
 import { LiveMonitor } from "../components/LiveMonitor";
 import { CredentialsModal } from "../components/CredentialsModal";
+import { HistoryPanel } from "../components/HistoryPanel";
 import type { BotConfig } from "@charmonium/shared";
 
 export default function Page() {
   useLiveData();
   const [showKey, setShowKey] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
+  const [tab, setTab] = useState<AppTab>("desk");
   const setHealth = useApp((s) => s.setHealth);
 
   const refreshHealth = () => api.health().then(setHealth).catch(() => {});
@@ -30,7 +32,7 @@ export default function Page() {
       market: s.market,
       mode: s.mode,
       bias: s.bias,
-      referenceMode: s.referenceMode ?? "mid",
+      referenceMode: s.referenceMode ?? "microprice",
       capital: s.capital,
       leverage: s.leverage,
       dryRunCycles: s.dryRunCycles ?? 0,
@@ -46,6 +48,7 @@ export default function Page() {
     try {
       await api.startBot(config);
       void refreshHealth();
+      setTab("desk");
     } catch (e) {
       setStartError((e as Error).message);
     }
@@ -53,10 +56,16 @@ export default function Page() {
 
   return (
     <div className="min-h-screen">
-      <AppChrome onManageKey={() => setShowKey(true)} />
+      <AppChrome
+        onManageKey={() => setShowKey(true)}
+        tab={tab}
+        onTab={setTab}
+      />
 
       <main className="mx-auto max-w-[1400px] px-4 py-4">
-        {botRunning ? (
+        {tab === "history" ? (
+          <HistoryPanel />
+        ) : botRunning ? (
           <LiveMonitor onStopped={refreshHealth} />
         ) : (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">

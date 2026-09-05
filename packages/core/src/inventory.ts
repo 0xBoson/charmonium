@@ -170,11 +170,14 @@ export function inventorySkew(
   const absDev = Math.abs(inv.dev);
   if (absDev < 1e-12) return base;
 
-  // entryFactor ∈ [ENTRY_SIZE_MIN_FACTOR, 1]; exitFactor ∈ [1, EXIT_SIZE_MAX_FACTOR]
+  // Quadratic entry cut: shrinks harder as |dev| rises (inventory-scaled clips).
+  // Exit grows slightly super-linear toward EXIT_SIZE_MAX_FACTOR.
+  const entryT = absDev * absDev; // 0..1
+  const exitT = absDev ** 1.25;
   const entryFactor =
-    1 - (1 - ENTRY_SIZE_MIN_FACTOR) * absDev;
+    1 - (1 - ENTRY_SIZE_MIN_FACTOR) * entryT;
   const exitFactor =
-    1 + (EXIT_SIZE_MAX_FACTOR - 1) * absDev;
+    1 + (EXIT_SIZE_MAX_FACTOR - 1) * exitT;
 
   if (inv.dev > 0) {
     // Too long: bid = entry, ask = exit

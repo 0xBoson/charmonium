@@ -9,6 +9,7 @@ import {
   TIF_ALO,
   TIF_GTT,
   TIF_IOC,
+  TIF_FOK,
   type PlacePayloadInput,
 } from "./signer.ts";
 import type { ArcusCredentials, ArcusNetwork } from "./types.ts";
@@ -250,12 +251,19 @@ function backoff(attempt: number, retryAfter: string | null): number {
   return Math.min(1000 * 2 ** attempt, 8000) + Math.random() * 250;
 }
 
+/**
+ * Map OrderReq to Arcus TIF.
+ * postOnly → ALO (normal quoting).
+ * Flatten path: postOnly=false + IOC/FOK → aggressive reduce-only exit.
+ */
 export function tifForOrder(postOnly: boolean | undefined, timeInForce?: string): {
   tifEnum: 0 | 1 | 2 | 3;
   tifName: "GTT" | "FOK" | "IOC" | "ALO";
 } {
   if (postOnly) return { tifEnum: TIF_ALO, tifName: "ALO" };
-  if (timeInForce === "IOC") return { tifEnum: TIF_IOC, tifName: "IOC" };
+  const tif = (timeInForce ?? "").toUpperCase();
+  if (tif === "IOC") return { tifEnum: TIF_IOC, tifName: "IOC" };
+  if (tif === "FOK") return { tifEnum: TIF_FOK, tifName: "FOK" };
   return { tifEnum: TIF_GTT, tifName: "GTT" };
 }
 

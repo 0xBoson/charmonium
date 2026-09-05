@@ -244,7 +244,21 @@ export class PaperVenue implements Venue {
     const size = Number(req.size ?? "0");
     const orderId = `paper-${++this.orderSeq}`;
 
-    if (!(price > 0) || !(size > 0)) {
+    if (!(size > 0)) {
+      return { orderId, clientOrderId: req.clientOrderId, status: "rejected", error: "invalid_price_or_size" };
+    }
+
+    const tif = (req.timeInForce ?? "GTC").toUpperCase();
+    const wantsTaker =
+      req.postOnly === false &&
+      (tif === "IOC" || tif === "FOK" || req.type === "market");
+
+    // Soft/hard flatten path: reduce-only IOC takes liquidity immediately.
+    if (wantsTaker) {
+      return this.fillTakerIoc(req, orderId, sim, price, size);
+    }
+
+    if (!(price > 0)) {
       return { orderId, clientOrderId: req.clientOrderId, status: "rejected", error: "invalid_price_or_size" };
     }
     // Maker-only: reject anything that would cross (mirrors post_only_has_match).
@@ -263,8 +277,131 @@ export class PaperVenue implements Venue {
       createdAt: this.now(),
     };
     this.fillSim.add(order);
-    this.emitOrder(toOpenOrder(order, "open"));
+    this.emitOrder(toOpenOrder(order, "open", true));
     return { orderId, clientOrderId: req.clientOrderId, status: "open" };
+  }
+
+  /**
+   * Immediate IOC fill against the touch (taker). Used only for reduce-only
+   * flatten — never for normal quoting. Protective limit price is honored:
+   * buy fills at min(ask, limit), sell at max(bid, limit) when limit is set.
+   */
+  private fillTakerIoc(
+    req: OrderReq,
+    orderId: string,
+    sim: BookSim,
+    limitPx: number,
+    size: number,
+  ): OrderAck {
+    const touch = req.side === "buy" ? sim.bestAsk : sim.bestBid;
+    if (!(touch > 0)) {
+      return {
+        orderId,
+        clientOrderId: req.clientOrderId,
+        status: "rejected",
+        error: "no_liquidity",
+      };
+    }
+    let fillPx = touch;
+    if (limitPx > 0) {
+      if (req.side === "buy" && limitPx < touch) {
+        return {
+          orderId,
+          clientOrderId: req.clientOrderId,
+          status: "canceled",
+          error: "ioc_not_filled",
+        };
+      }
+      if (req.side === "sell" && limitPx > touch) {
+        return {
+          orderId,
+          clientOrderId: req.clientOrderId,
+          status: "canceled",
+          error: "ioc_not_filled",
+        };
+      }
+      // Through-touch aggressive limit: fill at touch (better than limit).
+      fillPx = touch;
+    }
+
+    // reduceOnly: clamp to open inventory
+    let fillSize = size;
+    if (req.reduceOnly) {
+      const net = this.account.netSize(req.market);
+      if (net === 0) {
+        return {
+          orderId,
+          clientOrderId: req.clientOrderId,
+          status: "canceled",
+          error: "already_flat",
+        };
+      }
+      // sell reduces long; buy reduces short
+      if (req.side === "sell" && net <= 0) {
+        return {
+          orderId,
+          clientOrderId: req.clientOrderId,
+          status: "rejected",
+          error: "reduce_only_wrong_side",
+        };
+      }
+      if (req.side === "buy" && net >= 0) {
+        return {
+          orderId,
+          clientOrderId: req.clientOrderId,
+          status: "rejected",
+          error: "reduce_only_wrong_side",
+        };
+      }
+      fillSize = Math.min(size, Math.abs(net));
+    }
+
+    const meta = this.marketMeta.get(req.market);
+    const makerFeeBps = meta?.makerFeeBps ?? 1.5;
+    const takerFeeBps = meta?.takerFeeBps ?? 3.5;
+    const fill = this.account.applyFill({
+      fillId: `pf-${++this.fillSeq}`,
+      orderId,
+      clientOrderId: req.clientOrderId,
+      market: req.market,
+      side: req.side,
+      price: fillPx,
+      size: fillSize,
+      makerFeeBps,
+      takerFeeBps,
+      isMaker: false,
+      timestamp: this.now(),
+    });
+    this.emitFill(fill);
+    this.emitOrder({
+      orderId,
+      clientOrderId: req.clientOrderId,
+      market: req.market,
+      side: req.side,
+      price: String(fillPx),
+      size: String(fillSize),
+      filledSize: String(fillSize),
+      status: "fullyFilled",
+      postOnly: false,
+      reduceOnly: req.reduceOnly,
+      createdAt: this.now(),
+    });
+    this.emitPosition(req.market, sim.midPrice);
+    return {
+      orderId,
+      clientOrderId: req.clientOrderId,
+      status: "fullyFilled",
+    };
+  }
+
+  /**
+   * Test helper: seed residual inventory so flatten-on-stop can be asserted.
+   */
+  forcePosition(market: string, size: number, entryPrice?: number): void {
+    const sim = this.ensureBook(market);
+    const entry = entryPrice ?? sim.midPrice;
+    this.account.forcePosition(market, size, entry);
+    this.emitPosition(market, sim.midPrice);
   }
 
   async cancelOrders(orderIds: string[]): Promise<void> {
@@ -368,7 +505,7 @@ export class PaperVenue implements Venue {
   }
 }
 
-function toOpenOrder(o: RestingOrder, status: string): OpenOrder {
+function toOpenOrder(o: RestingOrder, status: string, postOnly = true): OpenOrder {
   return {
     orderId: o.orderId,
     clientOrderId: o.clientOrderId,
@@ -378,7 +515,7 @@ function toOpenOrder(o: RestingOrder, status: string): OpenOrder {
     size: String(o.size),
     filledSize: String(o.size - o.remaining),
     status,
-    postOnly: true,
+    postOnly,
     createdAt: o.createdAt,
   };
 }

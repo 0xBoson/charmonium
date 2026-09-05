@@ -127,7 +127,7 @@ export const IMBALANCE_WARN_PCT = 15;
  * Reservation-price skew: at |dev|=1, reservation shifts by this many ticks
  * away from mid (Guéant-style). Long → reservation below mid.
  */
-export const INVENTORY_SKEW_TICKS = 3;
+export const INVENTORY_SKEW_TICKS = 5;
 
 /** |dev| thresholds for exit-side urgency tiers. */
 export const URGENCY_JOIN_DEV = 0.25;
@@ -139,9 +139,12 @@ export const URGENCY_IMPROVE_DEV = 0.5;
  */
 export const INVENTORY_BLEED_FRACTION = 0.015;
 
-/** Entry size can shrink to ~0 at full deviation; exit can grow to this × base. */
-export const ENTRY_SIZE_MIN_FACTOR = 0.05;
-export const EXIT_SIZE_MAX_FACTOR = 2.0;
+/**
+ * Entry clip shrinks hard as |dev| rises (inventory-scaled); exit clips grow.
+ * Quadratic entry curve is applied in inventorySkew.
+ */
+export const ENTRY_SIZE_MIN_FACTOR = 0.02;
+export const EXIT_SIZE_MAX_FACTOR = 2.5;
 
 /** Extra ticks to widen the entry side after being lifted (adverse selection). */
 export const ADVERSE_ENTRY_WIDEN_TICKS = 2;
@@ -149,6 +152,18 @@ export const ADVERSE_ENTRY_WIDEN_TICKS = 2;
 export const ADVERSE_ENTRY_PAUSE_CYCLES = 2;
 /** Debounce before post-fill retick (ms). */
 export const POST_FILL_RETICK_MS = 75;
+
+/** Markout window (ms) after a fill to detect adverse mid move. */
+export const MARKOUT_WINDOW_MS = 2_000;
+/** Mid move against fill (ticks) that counts as toxic. */
+export const MARKOUT_TOXIC_TICKS = 2;
+/** Extra entry widen ticks when markout fires. */
+export const MARKOUT_ENTRY_WIDEN_TICKS = 3;
+/** Extra entry-side pause cycles after toxic markout. */
+export const MARKOUT_ENTRY_PAUSE_CYCLES = 3;
+
+/** If mid jumps more than this many ticks between refreshes, cancel+requote. */
+export const DRIFT_REQUOTE_TICKS = 4;
 
 /**
  * Default inventory cap: tighter on fee≈0 venues unless Advanced overrides.

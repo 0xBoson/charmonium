@@ -101,8 +101,68 @@ describe("paper bot gate", () => {
     const result = await session.stopBot();
     expect(result.verified).toBe(true);
     expect(result.remaining).toBe(0);
+    expect(result.flat).toBe(true);
     expect(session.botRunning).toBe(false);
     expect(await session.getOpenOrders()).toHaveLength(0);
+    const positions = await session.getPositions();
+    expect(positions.every((p) => Number(p.size) === 0)).toBe(true);
+
+    await session.disconnect();
+  });
+});
+
+describe("flatten on stop", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("stopBot closes residual inventory (not just cancels orders)", async () => {
+    const hub = new EventHub();
+    const session = new VenueSession(hub);
+    await session.connectPaper({
+      markets: [BTC],
+      tickMs: 0, // manual ticks
+      volBps: 1,
+      capital: 10_000,
+      seed: 42,
+    });
+
+    // Seed residual long inventory WITHOUT running the bot loop.
+    session.forcePaperPosition("BTC-USD.P", 0.05, 68_000);
+    const before = await session.getPositions();
+    expect(before.some((p) => p.market === "BTC-USD.P" && Number(p.size) > 0)).toBe(
+      true,
+    );
+
+    // Watch book so IOC flatten can see touch.
+    session.watchBook("BTC-USD.P");
+
+    const result = await session.stopBot("operator stop");
+    expect(result.flat).toBe(true);
+    expect(result.verified).toBe(true);
+
+    const after = await session.getPositions();
+    const btc = after.find((p) => p.market === "BTC-USD.P");
+    expect(btc === undefined || Number(btc.size) === 0).toBe(true);
+
+    await session.disconnect();
+  });
+
+  it("killAll flattens after cancelAll", async () => {
+    const hub = new EventHub();
+    const session = new VenueSession(hub);
+    await session.connectPaper({
+      markets: [BTC],
+      tickMs: 0,
+      capital: 10_000,
+      seed: 7,
+    });
+    session.forcePaperPosition("BTC-USD.P", -0.02, 68_000);
+    session.watchBook("BTC-USD.P");
+
+    const result = await session.killAll({ market: "BTC-USD.P", reason: "kill" });
+    expect(result.flat).toBe(true);
+    const after = await session.getPositions();
+    expect(after.every((p) => Number(p.size) === 0)).toBe(true);
 
     await session.disconnect();
   });

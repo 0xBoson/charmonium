@@ -222,9 +222,22 @@ describe("referencePrice", () => {
     expect(referencePrice(book, "mid")).toBeCloseTo(100.0, 6);
   });
 
-  it("grid and blend fall back to mid in V1", () => {
+  it("grid and blend use microprice when sizes available (equal → mid)", () => {
     expect(referencePrice(book, "grid")).toBeCloseTo(100.0, 6);
     expect(referencePrice(book, "blend")).toBeCloseTo(100.0, 6);
+  });
+
+  it("microprice leans into size imbalance", () => {
+    const imbalanced: BookUpdate = {
+      market: "BTC-USD.P",
+      bids: [["99.98", "10"]],
+      asks: [["100.02", "1"]],
+      timestamp: 0,
+    };
+    // Heavy bid size → microprice closer to ask
+    const mp = referencePrice(imbalanced, "microprice")!;
+    expect(mp).toBeGreaterThan(100.0);
+    expect(referencePrice(imbalanced, "mid")).toBeCloseTo(100.0, 6);
   });
 
   it("falls back to a single side when the book is one-sided", () => {
@@ -358,6 +371,52 @@ describe("inventory-smart quoting", () => {
     for (const quote of q) {
       if (quote.side === "buy") expect(quote.price).toBeLessThan(mid);
       else expect(quote.price).toBeGreaterThan(mid);
+    }
+  });
+
+  it("full-ladder Avellaneda: when long, entire ask ladder shifts toward mid and bids retreat", () => {
+    const size = (0.2 * deployedLocal * 0.5) / mid; // mild |dev|~0.2 — enough for ≥1 tick skew
+    const inv = inventoryState(size, mid, deployedLocal, BIAS_PARAMS.neutral, 0.5);
+    expect(inv.urgency).toBe("mild");
+    expect(inv.dev).toBeGreaterThan(0);
+
+    const flat = computeQuotes({
+      reference: mid,
+      market: arcusBtc,
+      mode: MODE_PARAMS.normal,
+      bias: BIAS_PARAMS.neutral,
+      deployedNotional: deployedLocal,
+      inventory: inventoryState(0, mid, deployedLocal, BIAS_PARAMS.neutral, 0.5),
+      referenceMode: "mid",
+      bestBid: mid - tick,
+      bestAsk: mid + tick,
+    });
+    const skewed = computeQuotes({
+      reference: mid,
+      market: arcusBtc,
+      mode: MODE_PARAMS.normal,
+      bias: BIAS_PARAMS.neutral,
+      deployedNotional: deployedLocal,
+      inventory: inv,
+      referenceMode: "mid",
+      bestBid: mid - tick,
+      bestAsk: mid + tick,
+    });
+
+    const flatAsks = flat.filter((x) => x.side === "sell").map((x) => x.price).sort((a, b) => a - b);
+    const skewAsks = skewed.filter((x) => x.side === "sell").map((x) => x.price).sort((a, b) => a - b);
+    const flatBids = flat.filter((x) => x.side === "buy").map((x) => x.price).sort((a, b) => b - a);
+    const skewBids = skewed.filter((x) => x.side === "buy").map((x) => x.price).sort((a, b) => b - a);
+
+    expect(skewAsks.length).toBe(flatAsks.length);
+    expect(skewBids.length).toBe(flatBids.length);
+    // Every ask level closer to (or through toward) mid vs flat
+    for (let i = 0; i < skewAsks.length; i++) {
+      expect(skewAsks[i]!).toBeLessThan(flatAsks[i]!);
+    }
+    // Every bid level farther from mid (lower)
+    for (let i = 0; i < skewBids.length; i++) {
+      expect(skewBids[i]!).toBeLessThan(flatBids[i]!);
     }
   });
 });

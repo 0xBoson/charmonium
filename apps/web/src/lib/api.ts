@@ -42,6 +42,30 @@ export interface Balance {
   underLiquidation: boolean;
 }
 
+/** Mirrors @charmonium/shared RunRecord for the History page. */
+export interface RunRecord {
+  id: string;
+  startedAt: number;
+  endedAt?: number;
+  venue: string;
+  market: string;
+  mode: string;
+  bias: string;
+  capital: number;
+  leverage: number;
+  config: BotConfig;
+  reason?: string;
+  volume?: number;
+  fees?: number;
+  realizedPnl?: number;
+  unrealizedPnlAtEnd?: number;
+  feeCPM?: number;
+  allInCPM?: number;
+  makerFraction?: number;
+  durationSec?: number;
+  maxInventoryPct?: number;
+}
+
 export const api = {
   health: () => fetch("/api/health").then((r) => json<Health>(r)),
 
@@ -137,7 +161,20 @@ export const api = {
 
   kill: () =>
     fetch("/api/kill", { method: "POST" }).then((r) =>
-      json<{ verified: boolean; remaining: number }>(r),
+      json<{ verified: boolean; remaining: number; flat?: boolean }>(r),
+    ),
+
+  runs: () =>
+    fetch("/api/runs").then((r) => json<{ runs: RunRecord[] }>(r)),
+
+  run: (id: string) =>
+    fetch(`/api/runs/${encodeURIComponent(id)}`).then((r) =>
+      json<{ run: RunRecord }>(r),
+    ),
+
+  deleteRun: (id: string) =>
+    fetch(`/api/runs/${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) =>
+      json<{ ok: boolean }>(r),
     ),
 };
 

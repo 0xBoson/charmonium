@@ -57,7 +57,7 @@ export type OrderSide = z.infer<typeof OrderSideSchema>;
 export const OrderTypeSchema = z.enum(["limit", "market"]);
 export type OrderType = z.infer<typeof OrderTypeSchema>;
 
-export const TimeInForceSchema = z.enum(["GTC", "IOC"]);
+export const TimeInForceSchema = z.enum(["GTC", "IOC", "FOK"]);
 export type TimeInForce = z.infer<typeof TimeInForceSchema>;
 
 export const OrderReqSchema = z.object({
@@ -239,3 +239,40 @@ export const VenueDescriptorSchema = z.object({
   note: z.string().optional(),
 });
 export type VenueDescriptor = z.infer<typeof VenueDescriptorSchema>;
+
+// ===== Session run history =====
+
+export const RunEndReasonSchema = z.enum([
+  "user_stop",
+  "kill",
+  "risk-halt",
+  "disconnect",
+  "error",
+  "other",
+]);
+export type RunEndReason = z.infer<typeof RunEndReasonSchema>;
+
+export const RunRecordSchema = z.object({
+  id: z.string(),
+  startedAt: z.number(),
+  endedAt: z.number().optional(),
+  venue: z.string(),
+  market: z.string(),
+  mode: ExecutionMode,
+  bias: DirectionalBias,
+  capital: z.number(),
+  leverage: z.number(),
+  config: BotConfigSchema,
+  reason: RunEndReasonSchema.optional(),
+  volume: z.number().optional(),
+  fees: z.number().optional(),
+  realizedPnl: z.number().optional(),
+  unrealizedPnlAtEnd: z.number().optional(),
+  feeCPM: z.number().optional(),
+  allInCPM: z.number().optional(),
+  makerFraction: z.number().optional(),
+  durationSec: z.number().optional(),
+  maxInventoryPct: z.number().optional(),
+});
+export type RunRecord = z.infer<typeof RunRecordSchema>;
+

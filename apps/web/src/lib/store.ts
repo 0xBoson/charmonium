@@ -149,7 +149,7 @@ export const useApp = create<AppState>((set) => ({
   durationHours: 24,
   uiMode: "basic",
   venueKind: "paper",
-  referenceMode: "mid",
+  referenceMode: "microprice",
   dryRunCycles: 3,
   stopLossPercent: 5,
   books: {},

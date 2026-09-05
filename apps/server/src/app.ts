@@ -7,6 +7,7 @@ import { listVenues } from "@charmonium/venues";
 import { EstimateInputSchema, OrderReqSchema, BotConfigSchema } from "@charmonium/shared";
 import { EventHub } from "./hub.ts";
 import { VenueSession } from "./session.ts";
+import { deleteRun, getRun, listRuns } from "./runs.ts";
 
 export async function buildServer() {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info" } });
@@ -210,6 +211,31 @@ export async function buildServer() {
       reply.code(409);
       return { error: (e as Error).message };
     }
+  });
+
+
+  // ---- session run history ----
+  app.get("/api/runs", async () => {
+    const runs = await listRuns();
+    return { runs };
+  });
+
+  app.get<{ Params: { id: string } }>("/api/runs/:id", async (req, reply) => {
+    const run = await getRun(req.params.id);
+    if (!run) {
+      reply.code(404);
+      return { error: "run not found" };
+    }
+    return { run };
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/runs/:id", async (req, reply) => {
+    const ok = await deleteRun(req.params.id);
+    if (!ok) {
+      reply.code(404);
+      return { error: "run not found" };
+    }
+    return { ok: true };
   });
 
   // ---- GUI event stream ----

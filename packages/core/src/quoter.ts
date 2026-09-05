@@ -22,9 +22,10 @@ import type { DesiredQuote } from "./reconcile.ts";
  * live inventory, and always priced strictly inside a passive band so postOnly
  * never crosses.
  *
- * Inventory-smart (Guéant-style reservation):
+ * Inventory-smart (Avellaneda–Stoikov / Guéant reservation):
  *  - reservation = mid − dev × skewTicks × tick (long → reservation below mid)
- *  - bids/asks placed relative to reservation → entry retreats, exit tightens
+ *  - FULL LADDER shifts symmetrically around reservation (not size-only):
+ *      when long, entire ask ladder moves toward/through mid; bids retreat equally
  *  - urgency tiers let the *exit* side join / improve touch (still postOnly);
  *    the *entry* (adding) side stays behind-touch and widens under stress
  *
@@ -150,9 +151,10 @@ export function computeQuotes(input: QuoteInput): DesiredQuote[] {
   if (urgency === "join") entryExtraTicks += 1;
   else if (urgency === "improve" || urgency === "force_flatten") entryExtraTicks += 2;
 
-  const step = Math.max(1, mode.stepTicks);
   const quotes: DesiredQuote[] = [];
 
+  // Symmetric Avellaneda shift of the whole ladder around reservation.
+  // Long (reservation < mid): every ask level closer to mid, every bid farther.
   for (let i = 0; i < tickOffsets.length; i++) {
     const baseOff = tickOffsets[i]!;
 
@@ -163,15 +165,16 @@ export function computeQuotes(input: QuoteInput): DesiredQuote[] {
       if (isEntry) bidOff += entryExtraTicks;
 
       let price: number;
-      if (isExit && exitUrgent) {
-        const touch = exitTouchPrice("buy", reference, tick, bestBid, bestAsk, urgency);
-        price = i === 0 ? touch : roundDown(touch - i * step * tick, tick);
+      if (isExit && exitUrgent && i === 0) {
+        // Innermost exit may join/improve touch; deeper levels keep reservation skew.
+        price = exitTouchPrice("buy", reference, tick, bestBid, bestAsk, urgency);
       } else {
         price = roundDown(reservation - bidOff * tick, tick);
       }
 
+      // Exit may approach/through mid (Avellaneda); entry stays behind-touch.
       price = clampBid(price, reference, tick, bestAsk, {
-        allowJoinOrImprove: isExit && exitUrgent,
+        allowJoinOrImprove: Boolean(isExit),
       });
       const size = floorTo((perLevelNotional * leaned.bid) / price, baseInc);
       if (price > 0 && size >= baseInc) {
@@ -188,15 +191,14 @@ export function computeQuotes(input: QuoteInput): DesiredQuote[] {
       if (isEntry) askOff += entryExtraTicks;
 
       let price: number;
-      if (isExit && exitUrgent) {
-        const touch = exitTouchPrice("sell", reference, tick, bestBid, bestAsk, urgency);
-        price = i === 0 ? touch : roundUp(touch + i * step * tick, tick);
+      if (isExit && exitUrgent && i === 0) {
+        price = exitTouchPrice("sell", reference, tick, bestBid, bestAsk, urgency);
       } else {
         price = roundUp(reservation + askOff * tick, tick);
       }
 
       price = clampAsk(price, reference, tick, bestBid, {
-        allowJoinOrImprove: isExit && exitUrgent,
+        allowJoinOrImprove: Boolean(isExit),
       });
       const size = floorTo((perLevelNotional * leaned.ask) / price, baseInc);
       if (price > 0 && size >= baseInc) {
@@ -288,6 +290,11 @@ function clampAsk(
   return price;
 }
 
+/**
+ * Fair value from the book. Default path prefers microprice when sizes exist
+ * (stronger vs queue imbalance); mid is the fallback. Explicit `mid` mode
+ * always uses mid. `grid`/`blend` follow microprice-when-available.
+ */
 export function referencePrice(
   book: BookUpdate,
   mode: ReferencePriceMode,
@@ -298,10 +305,13 @@ export function referencePrice(
   const askSz = book.asks[0] ? Number(book.asks[0][1]) : 0;
   if (bid === undefined && ask === undefined) return undefined;
   if (bid === undefined || ask === undefined) return bid ?? ask;
-  if (mode === "microprice" && bidSz + askSz > 0) {
+  const mid = (bid + ask) / 2;
+  if (mode === "mid") return mid;
+  // microprice / grid / blend: size-weighted when available
+  if (bidSz + askSz > 0) {
     return (ask * bidSz + bid * askSz) / (bidSz + askSz);
   }
-  return (bid + ask) / 2;
+  return mid;
 }
 
 export function topOfBook(book: BookUpdate): {

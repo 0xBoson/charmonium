@@ -9,7 +9,7 @@ selection, not inventory bleed from sitting one-sided.
 
 ```
 dev = clamp((netNotional − targetNotional) / capNotional, −1, 1)
-reservation = mid − dev × skewTicks × tick   # skewTicks = 3
+reservation = mid − dev × skewTicks × tick   # skewTicks = 5
 ```
 
 When **long** (`dev > 0`), reservation sits below mid → bids retreat, asks
@@ -50,9 +50,14 @@ urgency jumps to `force_flatten`.
 
 ## Invariants
 
-- **postOnly / ALO always** — exit improve never crosses the spread as taker.
-- **Adding side behind-touch** in Normal (and other modes’ inner offsets) —
-  do not always join BBO when adding inventory.
+- **postOnly / ALO** for normal quoting — exit improve never crosses as taker.
+- **Adding side behind-touch** in Normal (and other modes’ inner offsets).
 - Exit/flatten **may** join or improve touch.
+- **Stop / kill / force_flatten** may use reduce-only **IOC** (soft taker) so
+  residual inventory is actually closed — see `flattenPosition` / CPM playbook.
+
+## See also
+
+`docs/cpm-playbook.md` — what drives all-in CPM on fee≈0 venues and the levers above.
 
 Restart the bot after upgrading so live quotes pick up the new logic.
