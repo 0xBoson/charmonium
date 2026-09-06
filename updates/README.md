@@ -22,3 +22,11 @@ Every release that changes behavior **must**:
 |---------|---------|
 | [1.1.1](./1.1.1.md) | Enforce inventory Q (exposure-aware entry), earlier flatten / soft-stop, cut all-in CPM |
 | 1.1.0 | Formula-faithful AS/Guéant quoting with honest calibration (pre-dates this folder) |
+
+## Research / plans (no semver bump)
+
+| File | What |
+|------|------|
+| [ANALYSIS-cpm-strategy.md](./ANALYSIS-cpm-strategy.md) | Deep dive: CPM identity, 1.1.1 failure, Arbital/TreadFi/Hummingbot/literature |
+| [PLAN-next-cpm.md](./PLAN-next-cpm.md) | Proposed 1.1.2+ path (undo strangling, soft unstick, instrumentation) |
+
