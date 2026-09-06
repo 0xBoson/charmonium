@@ -36,3 +36,4 @@ data/
 # local Claude Code settings
 .claude/
 .aider*
+.gh-push-token
