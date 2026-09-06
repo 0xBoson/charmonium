@@ -255,7 +255,7 @@ export const useApp = create<AppState>((set) => ({
     }),
 
   applyBotEvent: (e) =>
-    set(() => {
+    set((state) => {
       switch (e.type) {
         case "started":
           return {
@@ -273,6 +273,11 @@ export const useApp = create<AppState>((set) => ({
         case "stats": {
           const feeCPM = num(e.feeCPM ?? e.realizedCPM);
           const allInCPM = num(e.allInCPM ?? e.netCPM);
+          const imbalance = num(e.inventoryImbalancePct);
+          const prev = state.botNotice;
+          // Drop sticky imbalance banners; live imbalance bar owns that state.
+          const clearImbalanceNotice =
+            prev?.message?.toLowerCase().includes("inventory imbalance") === true;
           return {
             botStats: {
               volumeGenerated: num(e.volumeGenerated),
@@ -284,10 +289,11 @@ export const useApp = create<AppState>((set) => ({
               realizedPnl: num(e.realizedPnl),
               unrealizedPnl: num(e.unrealizedPnl),
               openOrders: num(e.openOrders),
-              inventoryImbalancePct: num(e.inventoryImbalancePct),
+              inventoryImbalancePct: imbalance,
               makerFraction: num(e.makerFraction, 1),
               churnRate: num(e.churnRate),
             },
+            ...(clearImbalanceNotice ? { botNotice: undefined } : {}),
           };
         }
         case "error":

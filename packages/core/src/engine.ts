@@ -312,10 +312,11 @@ export class BotEngine {
         },
         cfg,
       );
-      if (risk.warning && risk.warning !== this.lastWarning) {
+      // Soft imbalance warning is shown live on the desk imbalance bar — do NOT
+      // emit as botNotice/error (that banner stuck forever after the first trip).
+      if (risk.warning) {
         this.lastWarning = risk.warning;
-        this.deps.emit({ type: "error", message: risk.warning, recoverable: true });
-      } else if (!risk.warning) {
+      } else {
         this.lastWarning = undefined;
       }
 
