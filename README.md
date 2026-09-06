@@ -40,7 +40,7 @@ Live quotes are **fee/tick-aware**: on Arcus (maker fee 0, tick $0.10) Normal mo
 ladders at ~1 / 3 / 5 ticks from mid — not the old 4/7/10 bps (~$32–$80 on BTC).
 Inventory is **smart-MM**: reservation skew + urgency tiers actively flatten
 (exit may join/improve touch; entry stays behind-touch). Fee≈0 default inventory
-cap is tighter (20% of deployed). See `docs/smart-mm.md`.
+cap is tighter (12% of deployed as of v1.1.1). See `docs/smart-mm.md`.
 
 After upgrading, **restart the bot** and cancel any far resting quotes from a prior run.
 

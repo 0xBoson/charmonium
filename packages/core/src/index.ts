@@ -12,6 +12,8 @@ export {
   URGENCY_JOIN_DEV,
   URGENCY_IMPROVE_DEV,
   INVENTORY_BLEED_FRACTION,
+  SOFT_STOP_DRAWDOWN_FRACTION,
+  EXPOSURE_CAP_BUFFER,
   ENTRY_SIZE_MIN_FACTOR,
   EXIT_SIZE_MAX_FACTOR,
   ADVERSE_ENTRY_WIDEN_TICKS,
@@ -38,6 +40,7 @@ export {
 export {
   inventoryState,
   inventorySkew,
+  clampEntryExposure,
   type InventoryState,
   type InventoryUrgency,
   type InventoryOpts,

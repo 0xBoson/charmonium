@@ -24,10 +24,11 @@ Quotes are still post-only clamped. Entry stays behind-touch; exit may join/impr
 
 | Tier | `|dev|` | Exit (flatten) side | Entry (adding) side |
 |------|---------|---------------------|---------------------|
-| **mild** | `< 0.25` | Reservation + size skew only; stays behind/at passive floor | Behind-touch (mode innerTicks); mild size cut |
-| **join** | `0.25–0.5` | Innermost **joins best** (post-only) | Widen +1 tick; harder size cut |
-| **improve** | `> 0.5` | May **improve touch by 1 tick** if still ALO-safe; `reduceOnly` | Suppressed or very wide |
+| **mild** | `< 0.15` | Reservation + size skew only; stays behind/at passive floor | Behind-touch (mode innerTicks); mild size cut |
+| **join** | `0.15–0.35` | Innermost **joins best** (post-only) | Widen +1 tick; harder size cut |
+| **improve** | `≥ 0.35` | May **improve touch by 1 tick** if still ALO-safe; `reduceOnly` | Suppressed or very wide |
 | **force_flatten** | bleed soft-circuit | Same as improve | Suppressed |
+| **soft-stop** | drawdown ≥ 50% of stop-$ | Treated as improve-path | Entry suppressed |
 
 **Hard-cap suppress applies to the entry side only.** The exit/flatten side is
 never suppressed — canceling the exit and sitting on inventory was the CPM bleed
@@ -40,8 +41,14 @@ base. Mild inventory still mostly size-skews; high inventory price-skews too.
 
 ## Fee≈0 inventory cap
 
-When `makerFeeBps ≈ 0`, default cap is **20%** of deployed notional (vs 50% when
-fees are material). Advanced `inventoryCapFraction` overrides.
+When `makerFeeBps ≈ 0`, default cap is **12%** of deployed notional (v1.1.1; was 20%)
+vs 50% when fees are material — lower Guéant Q where adverse selection dominates
+fees. Advanced `inventoryCapFraction` overrides.
+
+**Exposure-aware entry (v1.1.1):** desired entry notionals are clamped so
+`|position| + entry ≤ Q` (small buffer). Resting entry is canceled immediately
+when suppressed or at/over cap — suppress alone used to leave in-flight fills
+that blew through Q.
 
 ## Post-fill path
 
@@ -50,8 +57,10 @@ start a short adverse-selection pause (widen entry for ~2 refresh cycles).
 
 ## Soft circuit
 
-If unrealized inventory loss exceeds ~1.5% of margin capital while `|dev| ≥ 0.25`,
-urgency jumps to `force_flatten`.
+If unrealized inventory loss exceeds ~0.8% of margin capital while `|dev| ≥ 0.15`,
+urgency jumps to `force_flatten` (earlier Cartea-style action). Soft-stop pacing:
+when drawdown reaches **50% of stop-loss dollars**, treat as improve-path (entry
+suppress + exit urgency) even if `|dev|` is mild.
 
 ## Invariants
 

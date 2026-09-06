@@ -20,13 +20,14 @@ import {
   MARKOUT_ENTRY_WIDEN_TICKS,
   MARKOUT_ENTRY_PAUSE_CYCLES,
   DRIFT_REQUOTE_TICKS,
+  EXPOSURE_CAP_BUFFER,
   resolveInventoryCapFraction,
   resolveModeParams,
 } from "./params.ts";
 import { computeQuotes, referencePrice, topOfBook } from "./quoter.ts";
 import { inventoryState } from "./inventory.ts";
 import { reconcile, type RestingQuote } from "./reconcile.ts";
-import { evaluateRisk } from "./risk.ts";
+import { evaluateRisk, drawdown } from "./risk.ts";
 import { computeCpmMetrics, roundCpm } from "./cpm.ts";
 import { MidVolEstimator, FillIntensityBuffer } from "./asGueant.ts";
 
@@ -285,17 +286,39 @@ export class BotEngine {
       );
       const unrealizedPnl =
         this.posSize !== 0 ? (reference - this.posEntry) * this.posSize : 0;
+      // Soft-stop pacing input: same drawdown definition as risk gate.
+      const dd = drawdown({
+        feesTotal: this.feesTotal,
+        realizedPnl: this.realizedPnl,
+        unrealizedPnl,
+        imbalancePct: 0,
+        capital: cfg.capital,
+      });
+      const stopLossDollars =
+        cfg.stopLossPercent !== undefined && cfg.stopLossPercent > 0
+          ? (cfg.capital * cfg.stopLossPercent) / 100
+          : undefined;
       const inv = inventoryState(
         this.posSize,
         reference,
         deployedNotional,
         bias,
         capFraction,
-        { unrealizedPnl, capital: cfg.capital },
+        {
+          unrealizedPnl,
+          capital: cfg.capital,
+          drawdown: dd,
+          stopLossDollars,
+        },
       );
       if (inv.imbalancePct > this.maxInventoryPct) {
         this.maxInventoryPct = inv.imbalancePct;
       }
+
+      // Guéant Q: cancel resting entry immediately when suppressed or |net| ≥ cap
+      // (or near-cap with excess entry notional). Suppress alone only stops *new*
+      // desired quotes; in-flight resting fills were blowing through Q (v1.1.1).
+      await this.cancelExcessEntryResting(inv);
 
       // Stop-loss / budget: same gate as fill + book paths (immediate).
       if (await this.haltIfRiskBreached()) return;
@@ -440,6 +463,58 @@ export class BotEngine {
     } finally {
       this.ticking = false;
     }
+  }
+
+
+  /**
+   * Cancel resting orders on the risk-increasing (entry) side when over/near
+   * Guéant Q or when entry is suppressed (improve / force_flatten / soft-stop).
+   * Never cancels the exit/flatten side.
+   */
+  private async cancelExcessEntryResting(inv: {
+    netNotional: number;
+    capNotional: number;
+    suppress?: OrderSide;
+    entrySide?: OrderSide;
+  }): Promise<void> {
+    if (!(inv.capNotional > 0)) return;
+    const effectiveCap = inv.capNotional * (1 - EXPOSURE_CAP_BUFFER);
+    const overOrAtCap = Math.abs(inv.netNotional) >= inv.capNotional - 1e-9;
+    const nearCap = Math.abs(inv.netNotional) >= effectiveCap - 1e-9;
+
+    let entrySide = inv.suppress ?? inv.entrySide;
+    if (!entrySide && overOrAtCap) {
+      entrySide = inv.netNotional > 0 ? "buy" : inv.netNotional < 0 ? "sell" : undefined;
+    }
+    if (!entrySide) return;
+
+    const restingEntry = [...this.orders.values()].filter((o) => o.side === entrySide);
+    if (restingEntry.length === 0) return;
+
+    const usedToward =
+      entrySide === "buy" ? inv.netNotional : -inv.netNotional;
+    const remaining = Math.max(0, effectiveCap - usedToward);
+    const restingNotional = restingEntry.reduce(
+      (s, o) => s + o.price * o.remaining,
+      0,
+    );
+
+    const mustCancel =
+      inv.suppress !== undefined ||
+      overOrAtCap ||
+      nearCap ||
+      restingNotional > remaining + 1e-9;
+
+    if (!mustCancel) return;
+
+    const ids = restingEntry.map((o) => o.orderId);
+    this.cancelCount += ids.length;
+    try {
+      await this.deps.executor.cancelOrders(ids);
+    } catch {
+      /* session kill remains authoritative */
+    }
+    for (const id of ids) this.orders.delete(id);
   }
 
   /**

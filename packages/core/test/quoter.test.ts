@@ -106,18 +106,23 @@ describe("computeQuotes", () => {
     }
   });
 
-  it("long bias quotes larger bids than asks", () => {
+  it("long bias quotes larger bids than asks when near target (mild)", () => {
+    // Long target = 40% of cap; sit on target so |dev|~0 (both sides quote).
+    // At flat, |dev|=0.4 now hits improve (v1.1.1) and suppresses entry sells.
+    const targetSize = (0.4 * deployed * INVENTORY_CAP_FRACTION) / reference;
     const q = computeQuotes({
       reference,
       market,
       mode: MODE_PARAMS.normal,
       bias: BIAS_PARAMS.long,
       deployedNotional: deployed,
-      inventory: inventoryState(0, reference, deployed, BIAS_PARAMS.long),
+      inventory: inventoryState(targetSize, reference, deployed, BIAS_PARAMS.long),
       referenceMode: "mid",
     });
     const topBuy = q.find((x) => x.side === "buy")!;
     const topSell = q.find((x) => x.side === "sell")!;
+    expect(topBuy).toBeDefined();
+    expect(topSell).toBeDefined();
     expect(topBuy.size).toBeGreaterThan(topSell.size);
   });
 
@@ -273,10 +278,11 @@ describe("inventory-smart quoting", () => {
   const deployedLocal = 100_000;
 
   it("when long, asks hug/join touch and bids retreat", () => {
-    // |dev| ~ 0.35 → join (cap = 0.5 * 100k = 50k; size = 0.35 * 50k / mid)
-    const size = (0.35 * deployedLocal * 0.5) / mid;
+    // |dev| ~ 0.25 → join (cap = 0.5 * 100k = 50k; join∈[0.15,0.35))
+    const size = (0.25 * deployedLocal * 0.5) / mid;
     const inv = inventoryState(size, mid, deployedLocal, BIAS_PARAMS.neutral, 0.5);
-    expect(inv.dev).toBeGreaterThan(0.25);
+    expect(inv.dev).toBeGreaterThan(0.15);
+    expect(inv.dev).toBeLessThan(0.35);
     expect(inv.urgency).toBe("join");
     expect(inv.exitSide).toBe("sell");
     expect(inv.suppress).not.toBe("sell");
@@ -374,10 +380,12 @@ describe("inventory-smart quoting", () => {
     }
   });
 
-  it("full-ladder Avellaneda: when long, entire ask ladder shifts toward mid and bids retreat", () => {
-    const size = (0.2 * deployedLocal * 0.5) / mid; // mild |dev|~0.2 — enough for ≥1 tick skew
+  it("full-ladder Avellaneda: when long, ask ladder shifts toward mid and bids retreat", () => {
+    // |dev|~0.2 → join (v1.1.1); innermost exit may join touch — compare deeper levels
+    // for reservation skew (≥1 tick via INVENTORY_SKEW_TICKS=5).
+    const size = (0.2 * deployedLocal * 0.5) / mid;
     const inv = inventoryState(size, mid, deployedLocal, BIAS_PARAMS.neutral, 0.5);
-    expect(inv.urgency).toBe("mild");
+    expect(inv.urgency).toBe("join");
     expect(inv.dev).toBeGreaterThan(0);
 
     const flat = computeQuotes({
@@ -409,14 +417,54 @@ describe("inventory-smart quoting", () => {
     const skewBids = skewed.filter((x) => x.side === "buy").map((x) => x.price).sort((a, b) => b - a);
 
     expect(skewAsks.length).toBe(flatAsks.length);
-    expect(skewBids.length).toBe(flatBids.length);
-    // Every ask level closer to (or through toward) mid vs flat
-    for (let i = 0; i < skewAsks.length; i++) {
+    expect(skewBids.length).toBeGreaterThan(0);
+    // Deeper asks (skip innermost exit-touch) closer to mid vs flat
+    for (let i = 1; i < skewAsks.length; i++) {
       expect(skewAsks[i]!).toBeLessThan(flatAsks[i]!);
     }
-    // Every bid level farther from mid (lower)
-    for (let i = 0; i < skewBids.length; i++) {
+    // Entry bids farther from mid (lower); may be fewer if exposure-clamped
+    for (let i = 0; i < Math.min(skewBids.length, flatBids.length); i++) {
       expect(skewBids[i]!).toBeLessThan(flatBids[i]!);
     }
+  });
+});
+
+describe("exposure-aware entry (v1.1.1)", () => {
+  it("computeQuotes will not emit entry that breaches Guéant Q", () => {
+    const arcusBtc: Market = {
+      symbol: "BTC-USD",
+      baseIncrement: "0.0001",
+      quoteIncrement: "0.1",
+      maxLeverage: 40,
+      makerFeeBps: 0,
+      takerFeeBps: 2.25,
+    };
+    const mid = 100;
+    const deployedLocal = 10_000;
+    const capFrac = 0.12;
+    // Sit at 70% of Q so remaining room is small vs a full 3-level ladder.
+    // |dev|=0.25 → join (not improve), so entry not fully suppressed — clamp must bite.
+    const netSize = (0.25 * deployedLocal * capFrac) / mid;
+    const inv = inventoryState(netSize, mid, deployedLocal, BIAS_PARAMS.neutral, capFrac);
+    expect(inv.urgency).toBe("join");
+    expect(inv.suppress).toBeUndefined();
+    expect(inv.entrySide).toBe("buy");
+
+    const q = computeQuotes({
+      reference: mid,
+      market: arcusBtc,
+      mode: MODE_PARAMS.normal,
+      bias: BIAS_PARAMS.neutral,
+      deployedNotional: deployedLocal,
+      inventory: inv,
+      referenceMode: "mid",
+      bestBid: mid - 0.1,
+      bestAsk: mid + 0.1,
+    });
+    const buys = q.filter((x) => x.side === "buy");
+    const sells = q.filter((x) => x.side === "sell");
+    expect(sells.length).toBeGreaterThan(0); // exit never suppressed
+    const entryNotional = buys.reduce((s, x) => s + x.price * x.size, 0);
+    expect(inv.netNotional + entryNotional).toBeLessThanOrEqual(inv.capNotional + 1e-6);
   });
 });

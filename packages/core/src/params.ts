@@ -112,10 +112,11 @@ export const BIAS_PARAMS: Record<DirectionalBias, BiasParams> = {
 export const INVENTORY_CAP_FRACTION = 0.5;
 
 /**
- * Tighter default cap when maker fee ≈ 0 (e.g. Arcus). Less room to bleed while
- * sitting on inventory; Advanced `inventoryCapFraction` still overrides.
+ * Tighter default cap when maker fee ≈ 0 (e.g. Arcus). Lower Guéant-style Q on
+ * zero-fee venues where adverse selection dominates fees; Advanced
+ * `inventoryCapFraction` still overrides. (v1.1.1: 0.2 → 0.12)
  */
-export const INVENTORY_CAP_FRACTION_FEE_FREE = 0.2;
+export const INVENTORY_CAP_FRACTION_FEE_FREE = 0.12;
 
 /** Maker fee at/below this (bps) uses the fee-free inventory defaults. */
 export const FEE_NEAR_ZERO_BPS = 0.05;
@@ -144,14 +145,28 @@ export const DEFAULT_AS_GAMMA = 0.01;
 export const DEFAULT_AS_HORIZON_SEC = 120;
 
 /** |dev| thresholds for exit-side urgency tiers. */
-export const URGENCY_JOIN_DEV = 0.25;
-export const URGENCY_IMPROVE_DEV = 0.5;
+export const URGENCY_JOIN_DEV = 0.15;
+export const URGENCY_IMPROVE_DEV = 0.35;
 
 /**
  * Soft circuit: if unrealized inventory loss exceeds this fraction of margin
  * capital while |dev| ≥ URGENCY_JOIN_DEV, force max-urgency flatten.
+ * (v1.1.1: 0.015 → 0.008 — force_flatten before full $1 stop more often)
  */
-export const INVENTORY_BLEED_FRACTION = 0.015;
+export const INVENTORY_BLEED_FRACTION = 0.008;
+
+/**
+ * Soft-stop pacing: when drawdown reaches this fraction of stop-loss dollars,
+ * treat as improve-path (entry suppress + exit urgency) even if |dev| is mild.
+ * Ops lever citing inventory risk — not an invented CPM formula. (v1.1.1)
+ */
+export const SOFT_STOP_DRAWDOWN_FRACTION = 0.5;
+
+/**
+ * Headroom under Guéant Q when clamping entry exposure
+ * (position + entry notionals ≤ cap × (1 − buffer)).
+ */
+export const EXPOSURE_CAP_BUFFER = 0.02;
 
 /**
  * Entry clip shrinks hard as |dev| rises (inventory-scaled); exit clips grow.

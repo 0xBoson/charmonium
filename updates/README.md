@@ -1,0 +1,24 @@
+# Charmonium update records
+
+Every release that changes behavior **must**:
+
+1. **Bump semver** in all workspace `package.json` files (root, apps/*, packages/*).
+   The web desk reads `APP_VERSION` from `apps/web/package.json` via `next.config.mjs`.
+2. **Add** `updates/<version>.md` with: problem, research basis, changes, how to verify.
+3. **Commit** with a clear `release: x.y.z — …` message as Charmonium `<charmonium@local>`.
+
+## Policy
+
+- Prefer **cited** market-making research (Guéant / Avellaneda–Stoikov / Cartea) over
+  invented knobs or ad-hoc CPM formulas.
+- Document *why* a constant moved (e.g. lower Q on fee≈0 venues) so future agents
+  do not silently revert or hallucinate replacements.
+- Do not restart a live bot process unless the operator asks; records are for
+  humans and agents reviewing git history.
+
+## Index
+
+| Version | Summary |
+|---------|---------|
+| [1.1.1](./1.1.1.md) | Enforce inventory Q (exposure-aware entry), earlier flatten / soft-stop, cut all-in CPM |
+| 1.1.0 | Formula-faithful AS/Guéant quoting with honest calibration (pre-dates this folder) |

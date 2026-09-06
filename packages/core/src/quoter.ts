@@ -12,7 +12,7 @@ import {
   type BiasParams,
 } from "./params.ts";
 import type { InventoryState } from "./inventory.ts";
-import { inventorySkew } from "./inventory.ts";
+import { inventorySkew, clampEntryExposure } from "./inventory.ts";
 import type { DesiredQuote } from "./reconcile.ts";
 import {
   asReservation,
@@ -297,7 +297,8 @@ export function computeQuotes(input: QuoteInput): DesiredQuote[] {
       }
     }
   }
-  return quotes;
+  // Guéant Q: position + entry notionals must not exceed cap (shrink/skip entry only).
+  return clampEntryExposure(quotes, inventory, { baseIncrement: baseInc });
 }
 
 /**
