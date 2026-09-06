@@ -1,6 +1,7 @@
 "use client";
 
 import { useApp } from "../lib/store";
+import { APP_VERSION } from "../lib/version";
 import { clsx } from "./clsx";
 
 export type AppTab = "desk" | "history";
@@ -36,9 +37,11 @@ export function AppChrome({ onManageKey, tab, onTab }: Props) {
             <span className="h-2 w-2 rounded-sm bg-mint" />
           </div>
           <div>
-            <div className="text-sm font-semibold tracking-tight text-ink">Charmonium</div>
-            <div className="text-2xs uppercase tracking-[0.16em] text-ink-faint">
-              MM desk · min all-in CPM
+            <div className="text-sm font-semibold tracking-[0.08em] text-ink">CHARMONIUM</div>
+            <div className="text-2xs tracking-[0.12em] text-ink-faint">
+              <span className="uppercase tracking-[0.16em]">MM desk</span>
+              {" · Version "}
+              {APP_VERSION}
             </div>
           </div>
           <nav className="ml-4 flex items-center gap-0.5 rounded border border-line bg-charcoal-800/60 p-0.5">

@@ -17,8 +17,8 @@ const mono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Charmonium",
-  description: "Dense terminal market making — minimize all-in CPM.",
+  title: "CHARMONIUM",
+  description: "Dense terminal market making desk.",
 };
 
 export default function RootLayout({
