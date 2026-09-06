@@ -20,6 +20,7 @@ Every release that changes behavior **must**:
 
 | Version | Summary |
 |---------|---------|
+| [1.1.7](./1.1.7.md) | Fix label/value text collision (leading-none) |
 | [1.1.6](./1.1.6.md) | Desk spacing: order book / metrics / inventory |
 | [1.1.5](./1.1.5.md) | Desk: drop Fee/Est/Δ beside All-in CPM |
 | [1.1.4](./1.1.4.md) | pm2 supervision for local API/web (no-watch API start; durable vs concurrently) |

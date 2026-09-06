@@ -1,6 +1,6 @@
 {
   "name": "charmonium",
-  "version": "1.1.6",
+  "version": "1.1.7",
   "private": true,
   "description": "Charmonium — multi-DEX market-making dapp optimizing cost per million volume (CPM)",
   "workspaces": [

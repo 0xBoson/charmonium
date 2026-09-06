@@ -401,11 +401,13 @@ function SummaryStat({
   accent?: "mint" | "rose";
 }) {
   return (
-    <div className="rounded border border-line bg-charcoal-900/80 px-3 py-2">
-      <div className="text-2xs uppercase tracking-wider text-ink-faint">{label}</div>
+    <div className="rounded border border-line bg-charcoal-900/80 px-3 py-2.5">
+      <div className="mb-1.5 text-2xs uppercase tracking-wider text-ink-faint leading-normal">
+        {label}
+      </div>
       <div
         className={clsx(
-          "mt-0.5 font-mono text-sm font-semibold tnum",
+          "font-mono text-sm font-semibold leading-snug tnum",
           accent === "mint" ? "text-mint" : accent === "rose" ? "text-rose" : "text-ink",
         )}
       >

@@ -143,12 +143,12 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
       {/* Hero: compact all-in CPM + inventory */}
       <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
         <div className="rounded border border-line bg-charcoal-900/80 px-4 py-3">
-          <div className="mb-1 text-2xs uppercase tracking-[0.18em] text-ink-faint">
+          <div className="mb-2 text-2xs uppercase tracking-[0.18em] text-ink-faint leading-normal">
             All-in CPM
           </div>
           <div
             className={clsx(
-              "font-mono text-3xl font-bold tracking-tight tnum leading-none",
+              "font-mono text-3xl font-bold tracking-tight tnum leading-tight",
               !hasVolume
                 ? "text-ink-faint"
                 : allInCpm <= (estFeeCpm ?? Infinity)
@@ -161,16 +161,16 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
         </div>
 
         <div className="rounded border border-line bg-charcoal-900/80 px-4 py-3">
-          <div className="mb-1 flex items-baseline justify-between">
-            <span className="text-2xs uppercase tracking-[0.18em] text-ink-faint">
+          <div className="mb-2 flex items-baseline justify-between gap-2">
+            <span className="text-2xs uppercase tracking-[0.18em] text-ink-faint leading-normal">
               Inventory
             </span>
-            <span className="text-2xs text-ink-faint">short ← → long</span>
+            <span className="text-2xs text-ink-faint leading-normal">short ← → long</span>
           </div>
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <div
               className={clsx(
-                "font-mono text-2xl font-semibold tnum leading-none",
+                "font-mono text-2xl font-semibold tnum leading-tight",
                 netInventory.size === 0
                   ? "text-ink"
                   : netInventory.long
@@ -179,11 +179,10 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
               )}
             >
               {netInventory.size > 0 ? "+" : ""}
-              {fmtNum(netInventory.size, 4)}{" "}
-              <span className="text-sm font-normal text-ink-dim">{sym}</span>
+              {fmtNum(netInventory.size, 4)}
             </div>
-            <div className="font-mono text-xs text-ink-dim tnum">
-              {fmtUsd(netInventory.notional, { compact: true })}
+            <div className="font-mono text-xs leading-normal text-ink-dim tnum">
+              {sym} · {fmtUsd(netInventory.notional, { compact: true })}
             </div>
           </div>
           <div className="mt-3">
@@ -290,15 +289,19 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
 
         <Panel title="Account" className="h-full min-h-[220px]" bodyClassName="min-h-0 flex-1 overflow-y-auto">
           <div className="grid grid-cols-2 gap-2 text-xs">
-            <div>
-              <div className="text-2xs text-ink-faint">Margin</div>
-              <div className="font-mono text-ink tnum">
+            <div className="space-y-1">
+              <div className="text-2xs uppercase tracking-wider text-ink-faint leading-normal">
+                Margin
+              </div>
+              <div className="font-mono text-sm leading-snug text-ink tnum">
                 {balance ? fmtUsd(Number(balance.marginBalance)) : "—"}
               </div>
             </div>
-            <div>
-              <div className="text-2xs text-ink-faint">Available</div>
-              <div className="font-mono text-ink tnum">
+            <div className="space-y-1">
+              <div className="text-2xs uppercase tracking-wider text-ink-faint leading-normal">
+                Available
+              </div>
+              <div className="font-mono text-sm leading-snug text-ink tnum">
                 {balance ? fmtUsd(Number(balance.availableMargin)) : "—"}
               </div>
             </div>
@@ -384,13 +387,13 @@ function Metric({
   accent?: "mint" | "amber" | "rose";
 }) {
   return (
-    <div className="rounded border border-line bg-charcoal-900/80 px-3 py-2">
-      <div className="mb-1 text-2xs uppercase tracking-wider text-ink-faint leading-none">
+    <div className="rounded border border-line bg-charcoal-900/80 px-3 py-2.5">
+      <div className="mb-1.5 text-2xs uppercase tracking-wider text-ink-faint leading-normal">
         {label}
       </div>
       <div
         className={clsx(
-          "font-mono text-sm font-semibold leading-tight tnum",
+          "font-mono text-sm font-semibold leading-snug tnum",
           accent === "mint"
             ? "text-mint"
             : accent === "amber"

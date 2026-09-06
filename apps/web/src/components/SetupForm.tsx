@@ -567,9 +567,9 @@ export function SetupForm({ connected, onStart, onNeedKey, startError }: Props) 
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded border border-line bg-charcoal-800 px-2 py-1.5">
-      <div className="text-2xs text-ink-faint">{label}</div>
-      <div className="font-mono text-xs text-ink tnum">{value}</div>
+    <div className="rounded border border-line bg-charcoal-800 px-2.5 py-2">
+      <div className="mb-1 text-2xs text-ink-faint leading-normal">{label}</div>
+      <div className="font-mono text-xs leading-snug text-ink tnum">{value}</div>
     </div>
   );
 }
@@ -586,11 +586,13 @@ function ReviewCell({
   tone?: "blue" | "rose";
 }) {
   return (
-    <div className="rounded border border-line bg-charcoal-800/80 px-2.5 py-2">
-      <div className="text-2xs uppercase tracking-wider text-ink-faint">{label}</div>
+    <div className="rounded border border-line bg-charcoal-800/80 px-2.5 py-2.5">
+      <div className="mb-1.5 text-2xs uppercase tracking-wider text-ink-faint leading-normal">
+        {label}
+      </div>
       <div
         className={clsx(
-          "mt-0.5 text-sm",
+          "text-sm leading-snug",
           mono && "font-mono tnum",
           tone === "blue" ? "text-blue" : tone === "rose" ? "text-rose" : "text-ink",
         )}
