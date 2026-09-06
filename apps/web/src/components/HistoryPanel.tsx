@@ -1,16 +1,28 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type RunRecord } from "../lib/api";
+import { fmtUsd, fmtCpm, fmtSignedUsd } from "../lib/format";
 import { clsx } from "./clsx";
 
 function fmtTime(ms?: number): string {
   if (!ms) return "—";
-  // Display in local browser zone; server stores UTC epoch ms.
   const d = new Date(ms);
   return d.toLocaleString(undefined, {
     month: "short",
     day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function fmtTimeFull(ms?: number): string {
+  if (!ms) return "—";
+  const d = new Date(ms);
+  return d.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
@@ -27,28 +39,40 @@ function fmtDur(sec?: number): string {
   return `${h}h ${m % 60}m`;
 }
 
-function fmtNum(n?: number, digits = 2): string {
-  if (n === undefined || !Number.isFinite(n)) return "—";
-  return n.toLocaleString(undefined, {
-    maximumFractionDigits: digits,
-    minimumFractionDigits: 0,
-  });
+function marketSym(market?: string): string {
+  if (!market) return "—";
+  return market.replace("-USD.P", "");
 }
 
-function reasonStyle(reason?: string): string {
-  if (!reason) return "text-ink-faint";
-  if (reason === "risk-halt") return "text-rose";
-  if (reason === "kill") return "text-amber";
-  if (reason === "user_stop") return "text-ink-dim";
-  return "text-ink-faint";
-}
+function ReasonBadge({ reason }: { reason?: string }) {
+  const label =
+    reason === "risk-halt"
+      ? "risk-halt"
+      : reason === "user_stop"
+        ? "user stop"
+        : reason === "kill"
+          ? "kill"
+          : reason ?? "unknown";
 
-function reasonLabel(reason?: string): string {
-  if (!reason) return "running?";
-  if (reason === "risk-halt") return "risk-halt";
-  if (reason === "user_stop") return "user stop";
-  if (reason === "kill") return "kill";
-  return reason;
+  const tone =
+    reason === "risk-halt"
+      ? "border-rose/40 bg-rose/10 text-rose"
+      : reason === "kill"
+        ? "border-amber/40 bg-amber/10 text-amber"
+        : reason === "user_stop"
+          ? "border-line bg-charcoal-800/80 text-ink-dim"
+          : "border-line bg-charcoal-800/60 text-ink-faint";
+
+  return (
+    <span
+      className={clsx(
+        "inline-flex rounded border px-1.5 py-0.5 text-2xs font-semibold uppercase tracking-wider",
+        tone,
+      )}
+    >
+      {label}
+    </span>
+  );
 }
 
 export function HistoryPanel() {
@@ -84,184 +108,342 @@ export function HistoryPanel() {
     }
   };
 
+  const summary = useMemo(() => {
+    const totalRuns = runs.length;
+    const totalVolume = runs.reduce((acc, r) => acc + (r.volume ?? 0), 0);
+    const withCpm = runs.filter(
+      (r) => r.allInCPM !== undefined && Number.isFinite(r.allInCPM) && (r.volume ?? 0) > 0,
+    );
+    const avgAllIn =
+      withCpm.length > 0
+        ? withCpm.reduce((acc, r) => acc + (r.allInCPM ?? 0), 0) / withCpm.length
+        : undefined;
+    const totalRealized = runs.reduce((acc, r) => acc + (r.realizedPnl ?? 0), 0);
+    return { totalRuns, totalVolume, avgAllIn, totalRealized, withCpm: withCpm.length };
+  }, [runs]);
+
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-      <section className="rounded-lg border border-line bg-charcoal-900/80 shadow-panel">
-        <div className="flex items-center justify-between border-b border-line px-3 py-2">
-          <div>
-            <h2 className="text-sm font-semibold text-ink">Session history</h2>
-            <p className="text-2xs uppercase tracking-[0.14em] text-ink-faint">
-              Newest first · persisted locally
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void refresh()}
-            className="rounded border border-line px-2 py-1 text-2xs uppercase tracking-wider text-ink-dim hover:border-ink-faint hover:text-ink"
-          >
-            Refresh
-          </button>
-        </div>
-
-        {loading && (
-          <div className="px-3 py-8 text-center text-xs text-ink-faint">Loading…</div>
-        )}
-        {error && (
-          <div className="mx-3 my-2 rounded border border-rose/40 bg-rose/10 px-2 py-1.5 text-xs text-rose">
-            {error}
-          </div>
-        )}
-        {!loading && runs.length === 0 && (
-          <div className="flex flex-col items-center gap-2 px-4 py-14 text-center">
-            <div className="text-sm text-ink-dim">No runs yet</div>
-            <p className="max-w-sm text-xs text-ink-faint">
-              Start a paper or live session from Desk. Each start/stop (including risk-halt)
-              is recorded here with CPM and inventory metrics.
-            </p>
-          </div>
-        )}
-
-        {runs.length > 0 && (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-line text-2xs uppercase tracking-[0.12em] text-ink-faint">
-                  <th className="px-3 py-2 font-medium">Time</th>
-                  <th className="px-2 py-2 font-medium">Venue</th>
-                  <th className="px-2 py-2 font-medium">Market</th>
-                  <th className="px-2 py-2 font-medium">Mode</th>
-                  <th className="px-2 py-2 font-medium text-right">Dur</th>
-                  <th className="px-2 py-2 font-medium text-right">Volume</th>
-                  <th className="px-2 py-2 font-medium text-right">Fees</th>
-                  <th className="px-2 py-2 font-medium text-right">Realized</th>
-                  <th className="px-2 py-2 font-medium text-right">Fee CPM</th>
-                  <th className="px-2 py-2 font-medium text-right">All-in</th>
-                  <th className="px-3 py-2 font-medium">End</th>
-                </tr>
-              </thead>
-              <tbody>
-                {runs.map((r) => (
-                  <tr
-                    key={r.id}
-                    onClick={() => setSelected(r)}
-                    className={clsx(
-                      "cursor-pointer border-b border-line/60 transition-colors hover:bg-blue/5",
-                      selected?.id === r.id && "bg-blue/10",
-                    )}
-                  >
-                    <td className="px-3 py-2 font-mono text-ink-dim tnum whitespace-nowrap">
-                      {fmtTime(r.startedAt)}
-                    </td>
-                    <td className="px-2 py-2 text-ink-dim">{r.venue}</td>
-                    <td className="px-2 py-2 font-mono text-ink">{r.market}</td>
-                    <td className="px-2 py-2 text-ink-dim">
-                      {r.mode}
-                      <span className="text-ink-faint">/{r.bias}</span>
-                    </td>
-                    <td className="px-2 py-2 text-right font-mono tnum text-ink-dim">
-                      {fmtDur(r.durationSec)}
-                    </td>
-                    <td className="px-2 py-2 text-right font-mono tnum">
-                      {fmtNum(r.volume, 0)}
-                    </td>
-                    <td className="px-2 py-2 text-right font-mono tnum text-ink-dim">
-                      {fmtNum(r.fees, 4)}
-                    </td>
-                    <td
-                      className={clsx(
-                        "px-2 py-2 text-right font-mono tnum",
-                        (r.realizedPnl ?? 0) < 0 ? "text-rose" : "text-mint",
-                      )}
-                    >
-                      {fmtNum(r.realizedPnl, 2)}
-                    </td>
-                    <td className="px-2 py-2 text-right font-mono tnum text-ink-dim">
-                      {fmtNum(r.feeCPM, 1)}
-                    </td>
-                    <td className="px-2 py-2 text-right font-mono tnum text-ink">
-                      {fmtNum(r.allInCPM, 1)}
-                    </td>
-                    <td className={clsx("px-3 py-2 font-medium", reasonStyle(r.reason))}>
-                      {reasonLabel(r.reason)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      <aside className="rounded-lg border border-line bg-charcoal-900/80 shadow-panel">
-        <div className="border-b border-line px-3 py-2">
-          <h3 className="text-sm font-semibold text-ink">Detail</h3>
-          <p className="text-2xs uppercase tracking-[0.14em] text-ink-faint">
-            Config snapshot + metrics
+    <div className="animate-rise flex flex-col gap-3">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold tracking-tight text-ink">Session history</h2>
+          <p className="mt-0.5 text-2xs uppercase tracking-[0.14em] text-ink-faint">
+            Newest first · persisted locally
           </p>
         </div>
-        {!selected ? (
-          <div className="px-3 py-10 text-center text-xs text-ink-faint">
-            Select a row
-          </div>
-        ) : (
-          <div className="space-y-3 p-3 text-xs">
-            <div className="flex items-start justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => void refresh()}
+          className="rounded border border-line px-2.5 py-1 text-2xs font-semibold uppercase tracking-wider text-ink-dim hover:border-ink-faint hover:text-ink"
+        >
+          Refresh
+        </button>
+      </div>
+
+      {/* Summary strip */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <SummaryStat label="Total runs" value={String(summary.totalRuns)} />
+        <SummaryStat
+          label="Total volume"
+          value={fmtUsd(summary.totalVolume, { compact: true })}
+        />
+        <SummaryStat
+          label="Avg all-in CPM"
+          value={
+            summary.avgAllIn !== undefined ? fmtCpm(summary.avgAllIn) : "—"
+          }
+          hint={summary.withCpm > 0 ? `${summary.withCpm} with vol` : undefined}
+        />
+        <SummaryStat
+          label="Realized PnL"
+          value={fmtSignedUsd(summary.totalRealized)}
+          accent={summary.totalRealized >= 0 ? "mint" : "rose"}
+        />
+      </div>
+
+      {error && (
+        <div className="rounded border border-rose/40 bg-rose/10 px-3 py-2 text-xs text-rose">
+          {error}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_320px]">
+        {/* Run list */}
+        <section className="rounded border border-line bg-charcoal-900/80 shadow-panel">
+          {loading && (
+            <div className="px-4 py-16 text-center text-xs text-ink-faint">Loading sessions…</div>
+          )}
+
+          {!loading && runs.length === 0 && (
+            <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
+              <div className="flex h-10 w-10 items-center justify-center rounded border border-line bg-charcoal-800/80">
+                <span className="h-2 w-2 rounded-sm bg-blue/70" />
+              </div>
               <div>
-                <div className="font-mono text-ink">{selected.id}</div>
-                <div className="mt-0.5 text-ink-faint">
-                  {fmtTime(selected.startedAt)}
-                  {selected.endedAt ? ` → ${fmtTime(selected.endedAt)}` : ""}
-                </div>
+                <div className="text-sm font-medium text-ink">No sessions yet</div>
+                <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-ink-faint">
+                  Start a paper or live run from Desk. Each start/stop — including risk-halt —
+                  lands here with volume, CPM, and PnL.
+                </p>
               </div>
-              <button
-                type="button"
-                onClick={() => void onDelete(selected.id)}
-                className="rounded border border-rose/40 px-2 py-0.5 text-2xs uppercase tracking-wider text-rose hover:bg-rose/10"
-              >
-                Delete
-              </button>
             </div>
+          )}
 
-            <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 font-mono tnum">
-              <dt className="text-ink-faint">Duration</dt>
-              <dd className="text-right text-ink">{fmtDur(selected.durationSec)}</dd>
-              <dt className="text-ink-faint">Volume</dt>
-              <dd className="text-right text-ink">{fmtNum(selected.volume, 2)}</dd>
-              <dt className="text-ink-faint">Fees</dt>
-              <dd className="text-right text-ink">{fmtNum(selected.fees, 6)}</dd>
-              <dt className="text-ink-faint">Realized</dt>
-              <dd className="text-right text-ink">{fmtNum(selected.realizedPnl, 4)}</dd>
-              <dt className="text-ink-faint">Unrealized@end</dt>
-              <dd className="text-right text-ink">{fmtNum(selected.unrealizedPnlAtEnd, 4)}</dd>
-              <dt className="text-ink-faint">Fee CPM</dt>
-              <dd className="text-right text-ink">{fmtNum(selected.feeCPM, 2)}</dd>
-              <dt className="text-ink-faint">All-in CPM</dt>
-              <dd className="text-right text-ink">{fmtNum(selected.allInCPM, 2)}</dd>
-              <dt className="text-ink-faint">Maker %</dt>
-              <dd className="text-right text-ink">
-                {selected.makerFraction !== undefined
-                  ? `${(selected.makerFraction * 100).toFixed(1)}%`
-                  : "—"}
-              </dd>
-              <dt className="text-ink-faint">Max inv %</dt>
-              <dd className="text-right text-ink">{fmtNum(selected.maxInventoryPct, 1)}</dd>
-              <dt className="text-ink-faint">End</dt>
-              <dd className={clsx("text-right font-sans", reasonStyle(selected.reason))}>
-                {reasonLabel(selected.reason)}
-              </dd>
-            </dl>
+          {!loading && runs.length > 0 && (
+            <ul className="divide-y divide-line">
+              {runs.map((r) => {
+                const active = selected?.id === r.id;
+                const pnl = r.realizedPnl ?? 0;
+                return (
+                  <li key={r.id}>
+                    <button
+                      type="button"
+                      onClick={() => setSelected(r)}
+                      className={clsx(
+                        "w-full px-3 py-3 text-left transition-colors",
+                        active ? "bg-blue/10" : "hover:bg-blue/5",
+                      )}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-semibold text-ink">
+                              {marketSym(r.market)}
+                            </span>
+                            <span className="text-2xs capitalize text-ink-dim">
+                              {r.venue} · {r.mode}
+                              <span className="text-ink-faint">/{r.bias}</span>
+                            </span>
+                          </div>
+                          <div className="mt-1 font-mono text-2xs text-ink-faint tnum">
+                            {fmtTime(r.startedAt)}
+                            <span className="mx-1.5 text-line">·</span>
+                            {fmtDur(r.durationSec)}
+                          </div>
+                        </div>
+                        <ReasonBadge reason={r.reason} />
+                      </div>
 
-            <div>
-              <div className="mb-1 text-2xs uppercase tracking-[0.14em] text-ink-faint">
-                Config
-              </div>
-              <pre className="max-h-64 overflow-auto rounded border border-line bg-charcoal-800/80 p-2 font-mono text-2xs leading-relaxed text-ink-dim">
-                {JSON.stringify(selected.config, null, 2)}
-              </pre>
-            </div>
+                      <div className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5 sm:grid-cols-4">
+                        <MiniStat label="Volume" value={fmtUsd(r.volume ?? 0, { compact: true })} />
+                        <MiniStat
+                          label="All-in CPM"
+                          value={
+                            r.allInCPM !== undefined && (r.volume ?? 0) > 0
+                              ? fmtCpm(r.allInCPM)
+                              : "—"
+                          }
+                        />
+                        <MiniStat
+                          label="Fee CPM"
+                          value={
+                            r.feeCPM !== undefined && (r.volume ?? 0) > 0
+                              ? fmtCpm(r.feeCPM)
+                              : "—"
+                          }
+                        />
+                        <MiniStat
+                          label="Realized"
+                          value={fmtSignedUsd(pnl)}
+                          accent={pnl >= 0 ? "mint" : "rose"}
+                        />
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        {/* Detail */}
+        <aside className="h-fit rounded border border-line bg-charcoal-900/80 shadow-panel lg:sticky lg:top-14">
+          <div className="border-b border-line px-3 py-2.5">
+            <h3 className="text-2xs font-semibold uppercase tracking-[0.16em] text-ink-faint">
+              Detail
+            </h3>
           </div>
-        )}
-      </aside>
+
+          {!selected ? (
+            <div className="flex flex-col items-center gap-2 px-4 py-14 text-center">
+              <p className="text-xs text-ink-dim">Select a session</p>
+              <p className="text-2xs text-ink-faint">
+                Config snapshot and full metrics appear here.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3 p-3 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-mono text-sm font-semibold text-ink">
+                    {marketSym(selected.market)}
+                  </div>
+                  <div className="mt-0.5 text-2xs capitalize text-ink-dim">
+                    {selected.venue} · {selected.mode}/{selected.bias}
+                  </div>
+                  <div className="mt-1 font-mono text-2xs text-ink-faint tnum">
+                    {fmtTimeFull(selected.startedAt)}
+                    {selected.endedAt ? ` → ${fmtTimeFull(selected.endedAt)}` : ""}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void onDelete(selected.id)}
+                  className="shrink-0 rounded border border-rose/40 px-2 py-0.5 text-2xs uppercase tracking-wider text-rose hover:bg-rose/10"
+                >
+                  Delete
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <ReasonBadge reason={selected.reason} />
+                <span className="font-mono text-2xs text-ink-faint tnum">
+                  {fmtDur(selected.durationSec)}
+                </span>
+              </div>
+
+              <dl className="grid grid-cols-2 gap-x-3 gap-y-2 rounded border border-line bg-charcoal-800/40 px-2.5 py-2 font-mono tnum">
+                <DetailRow label="Volume" value={fmtUsd(selected.volume ?? 0)} />
+                <DetailRow
+                  label="All-in CPM"
+                  value={
+                    selected.allInCPM !== undefined && (selected.volume ?? 0) > 0
+                      ? fmtCpm(selected.allInCPM)
+                      : "—"
+                  }
+                />
+                <DetailRow
+                  label="Fee CPM"
+                  value={
+                    selected.feeCPM !== undefined && (selected.volume ?? 0) > 0
+                      ? fmtCpm(selected.feeCPM)
+                      : "—"
+                  }
+                />
+                <DetailRow label="Fees" value={fmtUsd(selected.fees ?? 0)} />
+                <DetailRow
+                  label="Realized"
+                  value={fmtSignedUsd(selected.realizedPnl ?? 0)}
+                  accent={(selected.realizedPnl ?? 0) >= 0 ? "mint" : "rose"}
+                />
+                <DetailRow
+                  label="Unrealized@end"
+                  value={fmtSignedUsd(selected.unrealizedPnlAtEnd ?? 0)}
+                />
+                <DetailRow
+                  label="Maker %"
+                  value={
+                    selected.makerFraction !== undefined
+                      ? `${(selected.makerFraction * 100).toFixed(1)}%`
+                      : "—"
+                  }
+                />
+                <DetailRow
+                  label="Max inv %"
+                  value={
+                    selected.maxInventoryPct !== undefined
+                      ? `${selected.maxInventoryPct.toFixed(1)}%`
+                      : "—"
+                  }
+                />
+                <DetailRow
+                  label="Capital"
+                  value={`${fmtUsd(selected.capital, { compact: true })} · ${selected.leverage}×`}
+                />
+              </dl>
+
+              <div>
+                <div className="mb-1.5 text-2xs uppercase tracking-[0.14em] text-ink-faint">
+                  Config snapshot
+                </div>
+                <pre className="max-h-56 overflow-auto rounded border border-line bg-charcoal-800/80 p-2 font-mono text-2xs leading-relaxed text-ink-dim">
+                  {JSON.stringify(selected.config, null, 2)}
+                </pre>
+              </div>
+
+              <p className="truncate font-mono text-2xs text-ink-faint" title={selected.id}>
+                {selected.id}
+              </p>
+            </div>
+          )}
+        </aside>
+      </div>
     </div>
+  );
+}
+
+function SummaryStat({
+  label,
+  value,
+  hint,
+  accent,
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+  accent?: "mint" | "rose";
+}) {
+  return (
+    <div className="rounded border border-line bg-charcoal-900/80 px-3 py-2">
+      <div className="text-2xs uppercase tracking-wider text-ink-faint">{label}</div>
+      <div
+        className={clsx(
+          "mt-0.5 font-mono text-sm font-semibold tnum",
+          accent === "mint" ? "text-mint" : accent === "rose" ? "text-rose" : "text-ink",
+        )}
+      >
+        {value}
+      </div>
+      {hint && <div className="mt-0.5 text-2xs text-ink-faint">{hint}</div>}
+    </div>
+  );
+}
+
+function MiniStat({
+  label,
+  value,
+  accent,
+}: {
+  label: string;
+  value: string;
+  accent?: "mint" | "rose";
+}) {
+  return (
+    <div>
+      <div className="text-2xs text-ink-faint">{label}</div>
+      <div
+        className={clsx(
+          "font-mono text-xs font-medium tnum",
+          accent === "mint" ? "text-mint" : accent === "rose" ? "text-rose" : "text-ink",
+        )}
+      >
+        {value}
+      </div>
+    </div>
+  );
+}
+
+function DetailRow({
+  label,
+  value,
+  accent,
+}: {
+  label: string;
+  value: string;
+  accent?: "mint" | "rose";
+}) {
+  return (
+    <>
+      <dt className="text-2xs font-sans text-ink-faint">{label}</dt>
+      <dd
+        className={clsx(
+          "text-right text-2xs",
+          accent === "mint" ? "text-mint" : accent === "rose" ? "text-rose" : "text-ink",
+        )}
+      >
+        {value}
+      </dd>
+    </>
   );
 }

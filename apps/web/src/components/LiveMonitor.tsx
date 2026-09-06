@@ -13,7 +13,6 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
   const notice = useApp((s) => s.botNotice);
   const positions = useApp((s) => s.positions);
   const orders = useApp((s) => s.orders);
-  const fills = useApp((s) => s.fills);
   const books = useApp((s) => s.books);
   const balance = useApp((s) => s.balance);
   const startedAt = useApp((s) => s.botStartedAt);
@@ -47,7 +46,6 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
   const allInCpm = stats?.allInCPM ?? 0;
   const estFeeCpm = est.data?.estimatedFeeCPM ?? est.data?.estimatedCPM;
   const makerFrac = stats?.makerFraction ?? 1;
-  // Progress vs estimate: fee-to-fee when maker≈100%
   const feeDelta =
     hasVolume && estFeeCpm !== undefined ? feeCpm - estFeeCpm : undefined;
   const feeOnTarget =
@@ -75,8 +73,6 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
 
   const imbalance = stats?.inventoryImbalancePct ?? 0;
   const fees = stats?.feesTotal ?? 0;
-  const budgetCap = config?.budgetCap;
-  const burnPct = budgetCap ? Math.min(100, (fees / budgetCap) * 100) : undefined;
   const top = market ? books[market] : undefined;
   const sym = config?.market.replace("-USD.P", "") ?? "—";
 
@@ -118,9 +114,9 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
   };
 
   return (
-    <div className="animate-rise flex flex-col gap-3">
+    <div className="animate-rise flex flex-col gap-2.5">
       {/* Status strip */}
-      <div className="flex flex-wrap items-center gap-3 rounded border border-line bg-charcoal-900/80 px-3 py-2 text-2xs">
+      <div className="flex flex-wrap items-center gap-2.5 rounded border border-line bg-charcoal-900/80 px-3 py-1.5 text-2xs">
         <span className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-mint">
           <span className="relative flex h-1.5 w-1.5">
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-mint/50" />
@@ -148,21 +144,16 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
         </span>
       </div>
 
-      {/* Hero: All-in CPM */}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-[1.2fr_1fr]">
-        <div className="rounded border border-line bg-charcoal-900/80 p-4">
-          <div className="mb-2 flex items-baseline justify-between">
-            <span className="text-2xs uppercase tracking-[0.18em] text-ink-faint">
-              All-in CPM · true cost of volume
-            </span>
-            <span className="text-2xs text-ink-faint">
-              fees − trading PnL (incl. unrealized)
-            </span>
+      {/* Hero: compact all-in CPM + inventory */}
+      <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
+        <div className="rounded border border-line bg-charcoal-900/80 px-4 py-3">
+          <div className="mb-1 text-2xs uppercase tracking-[0.18em] text-ink-faint">
+            All-in CPM
           </div>
-          <div className="flex items-end justify-between gap-4">
+          <div className="flex items-end justify-between gap-3">
             <div
               className={clsx(
-                "font-mono text-4xl font-bold tracking-tight tnum",
+                "font-mono text-3xl font-bold tracking-tight tnum leading-none",
                 !hasVolume
                   ? "text-ink-faint"
                   : allInCpm <= (estFeeCpm ?? Infinity)
@@ -172,22 +163,22 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
             >
               {hasVolume ? fmtCpm(allInCpm) : "—"}
             </div>
-            <div className="pb-1 text-right text-2xs text-ink-dim">
+            <div className="pb-0.5 text-right text-2xs text-ink-dim space-y-0.5">
               <div>
-                Fee CPM{" "}
+                Fee{" "}
                 <span className="font-mono text-ink tnum">
                   {hasVolume ? fmtCpm(feeCpm) : "—"}
                 </span>
               </div>
-              <div className="mt-0.5">
-                Est. fee floor{" "}
+              <div>
+                Est{" "}
                 <span className="font-mono text-amber tnum">
                   {estFeeCpm !== undefined ? fmtCpm(estFeeCpm) : "—"}
                 </span>
               </div>
               {feeDelta !== undefined && (
-                <div className="mt-0.5">
-                  Fee Δ{" "}
+                <div>
+                  Δ{" "}
                   <span
                     className={clsx(
                       "font-mono tnum",
@@ -198,29 +189,25 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
                     {fmtCpm(feeDelta)}
                   </span>
                   {makerFrac >= 0.95 && (
-                    <span className="ml-1 text-ink-faint">(fee↔fee)</span>
+                    <span className="ml-1 text-ink-faint">fee↔fee</span>
                   )}
                 </div>
               )}
             </div>
           </div>
-          <p className="mt-2 text-2xs text-ink-faint">
-            Live all-in includes inventory / adverse selection. Pre-trade estimate is fee-only.
-          </p>
         </div>
 
-        {/* Inventory meter */}
-        <div className="rounded border border-line bg-charcoal-900/80 p-4">
-          <div className="mb-2 flex items-baseline justify-between">
+        <div className="rounded border border-line bg-charcoal-900/80 px-4 py-3">
+          <div className="mb-1 flex items-baseline justify-between">
             <span className="text-2xs uppercase tracking-[0.18em] text-ink-faint">
-              Inventory skew
+              Inventory
             </span>
-            <span className="text-2xs text-ink-faint">short ← neutral → long</span>
+            <span className="text-2xs text-ink-faint">short ← → long</span>
           </div>
           <div className="flex items-baseline gap-2">
             <span
               className={clsx(
-                "font-mono text-2xl font-semibold tnum",
+                "font-mono text-2xl font-semibold tnum leading-none",
                 netInventory.size === 0
                   ? "text-ink"
                   : netInventory.long
@@ -236,7 +223,7 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
             </span>
           </div>
           <ImbalanceBar pct={imbalance} long={netInventory.long} />
-          <div className="mt-2 flex justify-between text-2xs text-ink-dim">
+          <div className="mt-1.5 flex justify-between text-2xs text-ink-dim">
             <span>
               Imbalance <span className="font-mono text-ink tnum">{fmtPct(imbalance, 0)}</span>
             </span>
@@ -246,16 +233,15 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
             </span>
           </div>
           {imbalance > 15 && (
-            <p className="mt-2 rounded border border-amber/40 bg-amber/10 px-2 py-1.5 text-2xs text-amber">
-              Imbalance elevated — leaning quotes to rebalance. Pause messaging if exposure
-              keeps climbing.
+            <p className="mt-1.5 rounded border border-amber/40 bg-amber/10 px-2 py-1 text-2xs text-amber">
+              Elevated skew — quotes leaning to rebalance.
             </p>
           )}
         </div>
       </div>
 
-      {/* Primary metrics row */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-7">
+      {/* Primary metrics */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
         <Metric label="Volume" value={fmtUsd(stats?.volumeGenerated ?? 0, { compact: true })} />
         <Metric label="All-in CPM" value={hasVolume ? fmtCpm(allInCpm) : "—"} accent="mint" />
         <Metric label="Fee CPM" value={hasVolume ? fmtCpm(feeCpm) : "—"} accent="amber" />
@@ -269,13 +255,13 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
         <Metric label="Maker %" value={fmtPct(makerFrac * 100, 1)} />
       </div>
 
-      {/* Book + quotes + account */}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-        <Panel title="Order book" subtitle={sym}>
+      {/* Book + quotes + account — equal height, fixed quotes min-height */}
+      <div className="grid grid-cols-1 items-stretch gap-2.5 lg:grid-cols-3">
+        <Panel title="Order book" subtitle={sym} className="h-full min-h-[220px]">
           {!top ? (
             <Empty>Waiting for book…</Empty>
           ) : (
-            <div className="grid grid-cols-3 items-center gap-2 py-1">
+            <div className="grid h-full grid-cols-3 items-center gap-2">
               <div>
                 <div className="text-2xs text-ink-faint">Bid</div>
                 <div className="font-mono text-sm text-mint tnum">
@@ -298,11 +284,16 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
           )}
         </Panel>
 
-        <Panel title="Resting quotes" subtitle={`${orderList.length}`}>
+        <Panel
+          title="Resting quotes"
+          subtitle={`${orderList.length}`}
+          className="h-full min-h-[220px]"
+          bodyClassName="min-h-0 flex-1 overflow-y-auto"
+        >
           {orderList.length === 0 ? (
             <Empty>No resting orders.</Empty>
           ) : (
-            <ul className="max-h-40 divide-y divide-line overflow-y-auto">
+            <ul className="divide-y divide-line">
               {orderList.map((o) => {
                 const buy = o.side === "buy";
                 return (
@@ -331,7 +322,7 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
           )}
         </Panel>
 
-        <Panel title="Account">
+        <Panel title="Account" className="h-full min-h-[220px]" bodyClassName="min-h-0 flex-1 overflow-y-auto">
           <div className="grid grid-cols-2 gap-2 text-xs">
             <div>
               <div className="text-2xs text-ink-faint">Margin</div>
@@ -361,69 +352,6 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
         </Panel>
       </div>
 
-      {/* Risk + fills */}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-[1fr_1fr]">
-        <Panel title="Risk">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <div className="text-2xs text-ink-faint">
-                {budgetCap ? "Budget consumed" : "Fees paid"}
-              </div>
-              <div className="font-mono text-sm text-ink tnum">{fmtUsd(fees)}</div>
-              {budgetCap !== undefined && (
-                <div className="mt-0.5 text-2xs text-ink-faint">
-                  remaining{" "}
-                  <span className="font-mono text-ink tnum">
-                    {fmtUsd(Math.max(0, budgetCap - fees))}
-                  </span>
-                </div>
-              )}
-              {burnPct !== undefined && (
-                <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-charcoal-600">
-                  <div
-                    className={clsx("h-full rounded-full", burnPct > 80 ? "bg-rose" : "bg-amber")}
-                    style={{ width: `${burnPct}%` }}
-                  />
-                </div>
-              )}
-            </div>
-            <div>
-              <div className="text-2xs text-ink-faint">Stop-loss distance</div>
-              <div className="font-mono text-sm text-ink tnum">
-                {config?.stopLossPercent
-                  ? fmtPct(config.stopLossPercent, 1)
-                  : "—"}
-              </div>
-              <div className="mt-0.5 text-2xs text-ink-faint">
-                {config?.stopLossPercent
-                  ? `cap ${fmtUsd((config.capital * config.stopLossPercent) / 100)}`
-                  : "no SL"}
-              </div>
-            </div>
-          </div>
-        </Panel>
-
-        <Panel title="Fill tape" subtitle={`${fills.length}`}>
-          {fills.length === 0 ? (
-            <Empty>No fills yet.</Empty>
-          ) : (
-            <ul className="max-h-28 divide-y divide-line overflow-y-auto">
-              {fills.slice(0, 12).map((f, i) => (
-                <li key={`${f.ts}-${i}`} className="flex justify-between py-1 text-2xs">
-                  <span className={f.side === "buy" ? "text-mint" : "text-rose"}>
-                    {f.side.toUpperCase()}
-                  </span>
-                  <span className="font-mono text-ink tnum">
-                    {fmtNum(f.price, 2)} × {fmtNum(f.size, 4)}
-                  </span>
-                  <span className="text-ink-faint">{f.isMaker ? "M" : "T"}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
-      </div>
-
       {notice && (
         <p
           className={clsx(
@@ -443,7 +371,7 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
           onClick={kill}
           disabled={killing}
           className={clsx(
-            "rounded border border-rose/50 bg-rose/10 px-4 py-3 text-sm font-semibold uppercase tracking-wider text-rose",
+            "rounded border border-rose/50 bg-rose/10 px-4 py-2.5 text-sm font-semibold uppercase tracking-wider text-rose",
             "hover:bg-rose/20 focus:outline-none focus-visible:ring-1 focus-visible:ring-rose/60",
             killing && "animate-pulse-soft opacity-70",
           )}
@@ -455,7 +383,7 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
           onClick={stop}
           disabled={stopping}
           className={clsx(
-            "rounded border border-blue/50 bg-blue/10 px-4 py-3 text-sm font-semibold uppercase tracking-wider text-blue",
+            "rounded border border-blue/50 bg-blue/10 px-4 py-2.5 text-sm font-semibold uppercase tracking-wider text-blue",
             "hover:bg-blue/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue/70",
             stopping && "animate-pulse-soft opacity-70",
           )}
@@ -490,7 +418,7 @@ function Metric({
   accent?: "mint" | "amber" | "rose";
 }) {
   return (
-    <div className="rounded border border-line bg-charcoal-900/80 px-2.5 py-2">
+    <div className="rounded border border-line bg-charcoal-900/80 px-2.5 py-1.5">
       <div className="text-2xs uppercase tracking-wider text-ink-faint">{label}</div>
       <div
         className={clsx(
@@ -514,20 +442,29 @@ function Panel({
   title,
   subtitle,
   children,
+  className,
+  bodyClassName,
 }: {
   title: string;
   subtitle?: string;
   children: React.ReactNode;
+  className?: string;
+  bodyClassName?: string;
 }) {
   return (
-    <section className="rounded border border-line bg-charcoal-900/80 p-3">
-      <div className="mb-2 flex items-baseline justify-between">
+    <section
+      className={clsx(
+        "flex flex-col rounded border border-line bg-charcoal-900/80 p-3",
+        className,
+      )}
+    >
+      <div className="mb-2 flex shrink-0 items-baseline justify-between">
         <h3 className="text-2xs uppercase tracking-[0.16em] text-ink-faint">{title}</h3>
         {subtitle && (
           <span className="font-mono text-2xs text-ink-dim tnum">{subtitle}</span>
         )}
       </div>
-      {children}
+      <div className={clsx(bodyClassName)}>{children}</div>
     </section>
   );
 }
@@ -551,5 +488,9 @@ function ImbalanceBar({ pct, long }: { pct: number; long: boolean }) {
 }
 
 function Empty({ children }: { children: React.ReactNode }) {
-  return <div className="py-5 text-center text-2xs text-ink-faint">{children}</div>;
+  return (
+    <div className="flex h-full min-h-[120px] items-center justify-center text-center text-2xs text-ink-faint">
+      {children}
+    </div>
+  );
 }
