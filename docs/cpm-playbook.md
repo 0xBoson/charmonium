@@ -18,8 +18,8 @@ Fee CPM alone will look ~0; **all-in CPM** is the real scoreboard.
 | **D. Inventory-scaled clips** | Entry notional cuts harder (quadratic) as `\|dev\|` rises; exit clips grow (up to 2.5×). |
 | **E. Drift guard** | If mid jumps > N ticks between refreshes → cancel + requote immediately (no stale quotes). |
 | **F. Soft taker flatten** | **Only** on `force_flatten` urgency or stop/kill: reduce-only **IOC** through the touch (within ~9% mark band). Never for normal quoting. |
-| **G. Exposure-aware Guéant Q (v1.1.1)** | Clamp entry so position + entry notionals cannot exceed Q; cancel resting entry on suppress / at-cap. Fee≈0 default Q = 12% deployed. |
-| **H. Earlier urgency / soft-stop (v1.1.1)** | Join/improve thresholds earlier; bleed soft-circuit lower; at 50% of stop-$ escalate to improve-path so we flatten before the full $1 halt more often. |
+| **G. Exposure-aware Guéant Q (kept)** | Clamp entry so position + entry notionals cannot exceed Q; cancel resting entry on suppress / at-cap. Fee≈0 default Q = **20%** deployed (v1.1.2 restore). |
+| **H. Urgency / bleed (v1.1.2)** | Join/improve at **0.25 / 0.50**; bleed soft-circuit **1.5%** of capital. Soft-stop 50% pacing **removed** (starved V in 1.1.1). |
 
 ## Still behind-touch when adding (Normal)
 

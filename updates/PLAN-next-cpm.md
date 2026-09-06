@@ -1,7 +1,7 @@
 # Next plan — get all-in CPM under ~$100
 
 **Date:** 2026-09-06 19:43 PKT  
-**Status:** Plan only. Implement only when user asks / next agreed release (would be **1.1.2**).
+**Status:** Phase A shipped as **1.1.2** (2026-09-06). Phase B+ still plan-only.
 
 ## Principle
 

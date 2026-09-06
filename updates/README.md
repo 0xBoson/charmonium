@@ -20,6 +20,7 @@ Every release that changes behavior **must**:
 
 | Version | Summary |
 |---------|---------|
+| [1.1.2](./1.1.2.md) | Restore volume capacity (undo 1.1.1 strangling); keep exposure clamp; soft-stop off |
 | [1.1.1](./1.1.1.md) | Enforce inventory Q (exposure-aware entry), earlier flatten / soft-stop, cut all-in CPM |
 | 1.1.0 | Formula-faithful AS/Guéant quoting with honest calibration (pre-dates this folder) |
 
@@ -28,5 +29,5 @@ Every release that changes behavior **must**:
 | File | What |
 |------|------|
 | [ANALYSIS-cpm-strategy.md](./ANALYSIS-cpm-strategy.md) | Deep dive: CPM identity, 1.1.1 failure, Arbital/TreadFi/Hummingbot/literature |
-| [PLAN-next-cpm.md](./PLAN-next-cpm.md) | Proposed 1.1.2+ path (undo strangling, soft unstick, instrumentation) |
+| [PLAN-next-cpm.md](./PLAN-next-cpm.md) | Phase A shipped as 1.1.2; Phase B+ still proposed |
 

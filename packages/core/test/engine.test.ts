@@ -338,9 +338,9 @@ describe("BotEngine", () => {
     await vi.advanceTimersByTimeAsync(REFRESH);
     executor.reset();
 
-    // deployed 10_000, fee-free cap 0.12 → 1_200 notional → 12 base @ 100.
-    // Fill 15 base → over cap → suppress buys, keep sells.
-    venue.pushFill(fill("o1", "buy", 100, 15, 0));
+    // deployed 10_000, fee-free cap 0.20 → 2_000 notional → 20 base @ 100.
+    // Fill 25 base → over cap → suppress buys, keep sells.
+    venue.pushFill(fill("o1", "buy", 100, 25, 0));
     await vi.advanceTimersByTimeAsync(REFRESH);
     expect(executor.placed.flat().some((r) => r.side === "buy")).toBe(false);
     expect(

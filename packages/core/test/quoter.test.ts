@@ -108,7 +108,8 @@ describe("computeQuotes", () => {
 
   it("long bias quotes larger bids than asks when near target (mild)", () => {
     // Long target = 40% of cap; sit on target so |dev|~0 (both sides quote).
-    // At flat, |dev|=0.4 now hits improve (v1.1.1) and suppresses entry sells.
+    // Sit on long target so |dev|~0 (both sides quote). At flat, |dev|=0.4 is
+    // still join under v1.1.2 (improve at 0.50) — do not use flat inventory here.
     const targetSize = (0.4 * deployed * INVENTORY_CAP_FRACTION) / reference;
     const q = computeQuotes({
       reference,
@@ -278,11 +279,11 @@ describe("inventory-smart quoting", () => {
   const deployedLocal = 100_000;
 
   it("when long, asks hug/join touch and bids retreat", () => {
-    // |dev| ~ 0.25 → join (cap = 0.5 * 100k = 50k; join∈[0.15,0.35))
-    const size = (0.25 * deployedLocal * 0.5) / mid;
+    // |dev| ~ 0.30 → join (cap = 0.5 * 100k = 50k; join∈[0.25,0.50))
+    const size = (0.30 * deployedLocal * 0.5) / mid;
     const inv = inventoryState(size, mid, deployedLocal, BIAS_PARAMS.neutral, 0.5);
-    expect(inv.dev).toBeGreaterThan(0.15);
-    expect(inv.dev).toBeLessThan(0.35);
+    expect(inv.dev).toBeGreaterThanOrEqual(0.25);
+    expect(inv.dev).toBeLessThan(0.50);
     expect(inv.urgency).toBe("join");
     expect(inv.exitSide).toBe("sell");
     expect(inv.suppress).not.toBe("sell");
@@ -381,9 +382,9 @@ describe("inventory-smart quoting", () => {
   });
 
   it("full-ladder Avellaneda: when long, ask ladder shifts toward mid and bids retreat", () => {
-    // |dev|~0.2 → join (v1.1.1); innermost exit may join touch — compare deeper levels
+    // |dev|~0.3 → join (v1.1.2); innermost exit may join touch — compare deeper levels
     // for reservation skew (≥1 tick via INVENTORY_SKEW_TICKS=5).
-    const size = (0.2 * deployedLocal * 0.5) / mid;
+    const size = (0.3 * deployedLocal * 0.5) / mid;
     const inv = inventoryState(size, mid, deployedLocal, BIAS_PARAMS.neutral, 0.5);
     expect(inv.urgency).toBe("join");
     expect(inv.dev).toBeGreaterThan(0);
@@ -441,7 +442,7 @@ describe("exposure-aware entry (v1.1.1)", () => {
     };
     const mid = 100;
     const deployedLocal = 10_000;
-    const capFrac = 0.12;
+    const capFrac = 0.20;
     // Sit at 70% of Q so remaining room is small vs a full 3-level ladder.
     // |dev|=0.25 → join (not improve), so entry not fully suppressed — clamp must bite.
     const netSize = (0.25 * deployedLocal * capFrac) / mid;

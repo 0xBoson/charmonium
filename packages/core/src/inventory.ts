@@ -58,7 +58,7 @@ export interface InventoryState {
   /**
    * Side to stop quoting entirely — **entry only**. Never the exit side.
    * Set at/over the hard cap, or when urgency is force_flatten / improve
-   * with very high |dev|, or soft-stop pacing (half stop budget spent).
+   * with very high |dev|. (Soft-stop pacing disabled in v1.1.2.)
    */
   suppress?: OrderSide;
   /** Exit quotes should be reduce-only (urgent flatten). */
@@ -74,12 +74,12 @@ export interface InventoryOpts {
   bleedFraction?: number;
   /**
    * Current all-in drawdown (fees + PnL losses) — same definition as risk.drawdown.
-   * Used with stopLossDollars for soft-stop pacing.
+   * Soft-stop pacing disabled (v1.1.2); retained for API compat / future Phase B.
    */
   drawdown?: number;
   /**
    * Stop-loss threshold in dollars (capital × stopLossPercent / 100).
-   * When drawdown ≥ SOFT_STOP_DRAWDOWN_FRACTION × this, escalate to improve-path.
+   * Soft-stop pacing disabled (v1.1.2); SOFT_STOP_DRAWDOWN_FRACTION is Infinity.
    */
   stopLossDollars?: number;
 }
@@ -137,16 +137,13 @@ export function inventoryState(
     urgency = "force_flatten";
   }
 
-  // Soft-stop pacing (ops / inventory risk — Cartea-style earlier action):
-  // when drawdown has consumed ≥ half the stop-loss dollar budget, stop adding
-  // risk and escalate exit urgency even if |dev| is still mild. Does not invent
-  // a CPM formula; maps running inventory/loss pressure to earlier flatten.
+  // Soft-stop pacing: disabled in v1.1.2 (SOFT_STOP_DRAWDOWN_FRACTION = Infinity).
+  // 1.1.2: soft-stop one-side removed — starved volume / raised CPM in 1.1.1.
   const stopDollars = opts.stopLossDollars ?? 0;
   const dd = opts.drawdown ?? 0;
   const softStop =
     stopDollars > 0 && dd >= SOFT_STOP_DRAWDOWN_FRACTION * stopDollars;
   if (softStop && urgency !== "force_flatten") {
-    // Improve-path: entry suppress + reduce-only exit urgency.
     if (urgency === "mild" || urgency === "join") {
       urgency = "improve";
     }
@@ -159,18 +156,15 @@ export function inventoryState(
 
   // At improve / force_flatten, also suppress entry even below hard cap so we
   // stop adding while we urgently flatten — but still never suppress exit.
-  // Soft-stop (above) raises urgency to improve → same path, even if |dev| mild.
   if (
     !suppress &&
     entrySide &&
     (urgency === "improve" || urgency === "force_flatten")
   ) {
-    // Previously required absDev >= URGENCY_IMPROVE_DEV; soft-stop can put us
-    // on improve with mild |dev|, so gate on urgency alone (still entry-only).
     suppress = entrySide;
   }
 
-  // Soft-stop with inventory but no clear entrySide yet: derive from net sign.
+  // Soft-stop path (inert in v1.1.2): derive suppress from net if needed.
   if (!suppress && softStop) {
     if (netNotional > 1e-9) suppress = "buy";
     else if (netNotional < -1e-9) suppress = "sell";

@@ -62,22 +62,22 @@ describe("inventoryState", () => {
     expect(s.suppress).not.toBe(s.exitSide);
   });
 
-  it("maps |dev| to urgency tiers (v1.1.1 earlier thresholds)", () => {
+  it("maps |dev| to urgency tiers (v1.1.2 restored 0.25 / 0.50)", () => {
     const capSize = (deployed * INVENTORY_CAP_FRACTION) / mark;
-    // |dev| = 0.10 → mild (< 0.15 join)
+    // |dev| = 0.10 → mild (< 0.25 join)
     expect(
       inventoryState(capSize * 0.1, mark, deployed, BIAS_PARAMS.neutral).urgency,
     ).toBe("mild");
-    // |dev| = 0.20 → join (≥ 0.15)
+    // |dev| = 0.20 → mild (< 0.25)
     expect(
       inventoryState(capSize * 0.2, mark, deployed, BIAS_PARAMS.neutral).urgency,
-    ).toBe("join");
-    // |dev| = 0.30 → join (< 0.35 improve)
+    ).toBe("mild");
+    // |dev| = 0.30 → join (≥ 0.25, < 0.50 improve)
     expect(
       inventoryState(capSize * 0.3, mark, deployed, BIAS_PARAMS.neutral).urgency,
     ).toBe("join");
-    // |dev| = 0.40 → improve (+ reduceOnlyExit)
-    const hi = inventoryState(capSize * 0.4, mark, deployed, BIAS_PARAMS.neutral);
+    // |dev| = 0.55 → improve (+ reduceOnlyExit)
+    const hi = inventoryState(capSize * 0.55, mark, deployed, BIAS_PARAMS.neutral);
     expect(hi.urgency).toBe("improve");
     expect(hi.reduceOnlyExit).toBe(true);
     expect(hi.suppress).toBe("buy"); // entry suppressed at improve
@@ -94,23 +94,23 @@ describe("inventoryState", () => {
     expect(s.reduceOnlyExit).toBe(true);
   });
 
-  it("soft-stop pacing escalates to improve + entry suppress at half stop budget", () => {
+  it("soft-stop pacing is disabled (v1.1.2) even at full stop budget", () => {
     const capSize = (deployed * INVENTORY_CAP_FRACTION) / mark;
-    // Mild |dev|=0.1, but drawdown = 50% of $1 stop on $10 capital → soft-stop
+    // Mild |dev|=0.1; drawdown = 100% of $1 stop — must NOT escalate (Infinity gate)
     const s = inventoryState(
       capSize * 0.1,
       mark,
       deployed,
       BIAS_PARAMS.neutral,
       INVENTORY_CAP_FRACTION,
-      { drawdown: 0.5, stopLossDollars: 1, unrealizedPnl: -0.5, capital: 10 },
+      { drawdown: 1, stopLossDollars: 1, unrealizedPnl: -0.5, capital: 10 },
     );
-    expect(s.urgency).toBe("improve");
-    expect(s.reduceOnlyExit).toBe(true);
-    expect(s.suppress).toBe("buy");
+    expect(s.urgency).toBe("mild");
+    expect(s.reduceOnlyExit).toBe(false);
+    expect(s.suppress).toBeUndefined();
   });
 
-  it("soft-stop does not fire below half the stop budget", () => {
+  it("drawdown below stop still leaves mild |dev| alone (soft-stop inert)", () => {
     const capSize = (deployed * INVENTORY_CAP_FRACTION) / mark;
     const s = inventoryState(
       capSize * 0.1,
@@ -158,7 +158,7 @@ describe("inventorySkew", () => {
 
 describe("clampEntryExposure (Guéant Q)", () => {
   it("will not place entry that breaches cap given existing position", () => {
-    const capFrac = 0.12;
+    const capFrac = 0.20;
     const capNotional = deployed * capFrac;
     // Position at 80% of Q; entry ladder would add far more than remaining room.
     const netSize = (capNotional * 0.8) / mark;
@@ -195,11 +195,11 @@ describe("clampEntryExposure (Guéant Q)", () => {
   });
 });
 
-describe("v1.1.1 param constants", () => {
-  it("exposes earlier urgency, tighter fee-free cap, and lower bleed", () => {
-    expect(URGENCY_JOIN_DEV).toBe(0.15);
-    expect(URGENCY_IMPROVE_DEV).toBe(0.35);
-    expect(INVENTORY_BLEED_FRACTION).toBe(0.008);
-    expect(INVENTORY_CAP_FRACTION_FEE_FREE).toBe(0.12);
+describe("v1.1.2 param constants", () => {
+  it("restores volume capacity (undo 1.1.1 strangling)", () => {
+    expect(URGENCY_JOIN_DEV).toBe(0.25);
+    expect(URGENCY_IMPROVE_DEV).toBe(0.50);
+    expect(INVENTORY_BLEED_FRACTION).toBe(0.015);
+    expect(INVENTORY_CAP_FRACTION_FEE_FREE).toBe(0.20);
   });
 });

@@ -468,7 +468,7 @@ export class BotEngine {
 
   /**
    * Cancel resting orders on the risk-increasing (entry) side when over/near
-   * Guéant Q or when entry is suppressed (improve / force_flatten / soft-stop).
+   * Guéant Q or when entry is suppressed (improve / force_flatten).
    * Never cancels the exit/flatten side.
    */
   private async cancelExcessEntryResting(inv: {
