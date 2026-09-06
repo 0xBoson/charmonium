@@ -70,6 +70,9 @@ interface PendingMarkout {
  * the risk gate, and reconciles desired vs resting quotes into the minimal set
  * of cancels + places (preserving queue position). Fills trigger a debounced
  * retick so skew updates immediately instead of waiting for the next refresh.
+ *
+ * Stop-loss / budget halt fires on every fill and every book mark update — not
+ * only on the refresh timer — then cancels quotes immediately (session flattens).
  */
 export class BotEngine {
   private readonly now: () => number;
@@ -78,6 +81,8 @@ export class BotEngine {
   private fillRetickTimer: ReturnType<typeof setTimeout> | undefined;
   private ticking = false;
   private stopping = false;
+  /** Latched true the instant stop-loss/budget trips — blocks further quotes. */
+  private riskHalting = false;
 
   private lastBook: BookUpdate | undefined;
   private readonly orders = new Map<string, EngineOrder>();
@@ -176,6 +181,8 @@ export class BotEngine {
     const { venue, market } = this.deps;
     this.unsubBook = venue.subscribeBook(market.symbol, (b) => {
       this.lastBook = b;
+      // Mark-to-market stop-loss: do not wait for the next refresh cycle.
+      void this.haltIfRiskBreached();
     });
     this.unsubFills = venue.subscribeFills((f) => this.onFill(f));
 
@@ -268,6 +275,10 @@ export class BotEngine {
         this.maxInventoryPct = inv.imbalancePct;
       }
 
+      // Stop-loss / budget: same gate as fill + book paths (immediate).
+      if (await this.haltIfRiskBreached()) return;
+      if (this.stopping || this.riskHalting || !this.running) return;
+
       const risk = evaluateRisk(
         {
           feesTotal: this.feesTotal,
@@ -279,12 +290,6 @@ export class BotEngine {
         },
         cfg,
       );
-      if (risk.halt) {
-        this.deps.emit({ type: "error", message: risk.reason ?? "Risk halt", recoverable: false });
-        this.ticking = false;
-        await this.stop(risk.reason ?? "risk-halt");
-        return;
-      }
       if (risk.warning && risk.warning !== this.lastWarning) {
         this.lastWarning = risk.warning;
         this.deps.emit({ type: "error", message: risk.warning, recoverable: true });
@@ -372,6 +377,9 @@ export class BotEngine {
         for (const id of plan.cancel) this.orders.delete(id);
       }
 
+      // If stop-loss tripped mid-tick (fill/book), do not place anything new.
+      if (this.stopping || this.riskHalting || !this.running) return;
+
       if (plan.place.length > 0) {
         this.placeCount += plan.place.length;
         const reqs: OrderReq[] = plan.place.map((q) => ({
@@ -456,6 +464,68 @@ export class BotEngine {
     } catch {
       /* session kill path is the hard guarantee */
     }
+  }
+
+
+  private currentReference(): number | undefined {
+    if (!this.lastBook) return undefined;
+    return referencePrice(
+      this.lastBook,
+      this.config?.referenceMode ?? "microprice",
+    );
+  }
+
+  private currentUnrealized(reference?: number): number {
+    const ref = reference ?? this.currentReference();
+    if (this.posSize === 0 || ref === undefined || !(ref > 0)) return 0;
+    return (ref - this.posEntry) * this.posSize;
+  }
+
+  /**
+   * Evaluate risk NOW (fill or mark move). On breach: latch, cancel quotes,
+   * emit stopped — session kill+flatten follows. Returns true if halted.
+   */
+  private async haltIfRiskBreached(): Promise<boolean> {
+    if (this.riskHalting || this.stopping) return true;
+    if (!this.config || !this.running) return false;
+
+    const reference = this.currentReference();
+    const unrealizedPnl = this.currentUnrealized(reference);
+    const deployed = this.config.capital * this.config.leverage;
+    const imbalancePct =
+      deployed > 0 && reference !== undefined && reference > 0
+        ? (Math.abs(this.posSize * reference) / deployed) * 100
+        : 0;
+
+    const risk = evaluateRisk(
+      {
+        feesTotal: this.feesTotal,
+        realizedPnl: this.realizedPnl,
+        unrealizedPnl,
+        imbalancePct,
+        capital: this.config.capital,
+      },
+      this.config,
+    );
+    if (!risk.halt) return false;
+
+    // Latch synchronously so concurrent fill/book/tick cannot place more quotes.
+    this.riskHalting = true;
+    if (this.fillRetickTimer) {
+      clearTimeout(this.fillRetickTimer);
+      this.fillRetickTimer = undefined;
+    }
+    this.deps.emit({
+      type: "error",
+      message: risk.reason ?? "Risk halt",
+      recoverable: false,
+    });
+    try {
+      await this.stop(risk.reason ?? "risk-halt");
+    } finally {
+      this.riskHalting = false;
+    }
+    return true;
   }
 
   private processMarkouts(currentMid: number, tickSize: number): void {
@@ -549,12 +619,16 @@ export class BotEngine {
       if (o.remaining <= 1e-9) this.orders.delete(f.orderId);
     }
 
-    // Immediate skew update — don't wait for the next 5s refresh.
-    this.scheduleFillRetick();
+    // Stop-loss on the fill that breached — before any retick/requote.
+    void (async () => {
+      if (await this.haltIfRiskBreached()) return;
+      // Immediate skew update — don't wait for the next refresh.
+      this.scheduleFillRetick();
+    })();
   }
 
   private scheduleFillRetick(): void {
-    if (!this.running || this.stopping) return;
+    if (!this.running || this.stopping || this.riskHalting) return;
     if (this.fillRetickTimer) clearTimeout(this.fillRetickTimer);
     this.fillRetickTimer = setTimeout(() => {
       this.fillRetickTimer = undefined;
@@ -606,6 +680,7 @@ export class BotEngine {
     this.seq = 0;
     this.ticking = false;
     this.stopping = false;
+    this.riskHalting = false;
     this.adverseCyclesLeft = 0;
     this.markoutWidenTicks = 0;
     this.markoutPauseLeft = 0;

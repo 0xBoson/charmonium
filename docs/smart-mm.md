@@ -69,3 +69,14 @@ For formula-faithful AS (2008) + Guéant (2013 arXiv:1105.3115) reservation/offs
 calibration honesty (sigma measured; A,k not invented), and units, see **`docs/as-gueant.md`**.
 
 Restart the bot after upgrading so live quotes pick up the new logic.
+
+
+## Stop-loss immediacy
+
+Stop-loss / budget is evaluated on **every fill** and **every book mark update**,
+not only on the quote refresh timer. On breach the engine latches, cancels
+resting quotes, and emits `stopped` so the session kill+flatten runs immediately.
+
+Residual overshoot can still occur while flattening a large open position after
+the line is crossed (mark gaps / IOC exit). The bot will not keep quoting past
+the stop.
