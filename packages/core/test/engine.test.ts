@@ -445,3 +445,54 @@ describe("BotEngine stop feed detach", () => {
     expect(engine.getMetricsSnapshot().volume).toBeCloseTo(100, 4);
   });
 });
+
+describe("BotEngine pre-session fill guard", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("ignores fills with timestamp before startedAt - 2000ms", async () => {
+    const venue = new FakeVenue();
+    const executor: QuoteExecutor = {
+      placeOrders: async () => [],
+      cancelOrders: async () => {},
+    };
+    const events: BotEvent[] = [];
+    let now = 10_000;
+    const engine = new BotEngine({
+      venue,
+      executor,
+      market: MARKET,
+      emit: (e) => events.push(e),
+      now: () => now,
+    });
+    await engine.start({ ...CONFIG, dryRunCycles: 100 });
+    // Historical fill well before session start.
+    venue.pushFill({
+      fillId: "old",
+      orderId: "o-old",
+      market: "BTC-USD.P",
+      side: "buy",
+      price: "100",
+      size: "10",
+      fee: "0",
+      isMaker: true,
+      timestamp: 1000, // << startedAt(10000) - 2000
+    });
+    expect(engine.getMetricsSnapshot().volume).toBe(0);
+
+    venue.pushFill({
+      fillId: "new",
+      orderId: "o-new",
+      market: "BTC-USD.P",
+      side: "buy",
+      price: "100",
+      size: "2",
+      fee: "0",
+      isMaker: true,
+      timestamp: 10_000,
+    });
+    expect(engine.getMetricsSnapshot().volume).toBeCloseTo(200, 4);
+    await engine.stop("test");
+    engine.dispose();
+  });
+});

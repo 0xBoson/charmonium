@@ -582,6 +582,9 @@ export class BotEngine {
     const price = Number(f.price);
     const size = Number(f.size);
     if (!(price > 0) || !(size > 0)) return;
+    // Belt-and-suspenders: ignore pre-session fills if a venue regresses and
+    // re-emits a subscribe snapshot (2s slack for clock skew).
+    if (f.timestamp < this.startedAt - 2000) return;
 
     // Volume = Σ price×size from the venue fill stream (no double-count).
     this.volume += price * size;

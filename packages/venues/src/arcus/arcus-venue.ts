@@ -80,6 +80,9 @@ export class ArcusVenue implements Venue {
   private readonly fillCbs = new Set<(f: Fill) => void>();
   private readonly positionCbs = new Set<(p: Position) => void>();
   private readonly orderCbs = new Set<(o: OpenOrder) => void>();
+  /** Live userFills only — subscribe ACK snapshots seed this without emitting. */
+  private readonly seenFillIds = new Set<string>();
+  private static readonly SEEN_FILL_IDS_MAX = 5000;
 
   private dmsTimer?: ReturnType<typeof setInterval>;
   private dmsArmed = false;
@@ -110,6 +113,11 @@ export class ArcusVenue implements Venue {
       credentials: { ...this.creds, apiKey: this.apiKey },
     });
     this.ws.onMessage((msg) => this.routeWsMessage(msg));
+    // On disconnect/reconnect, drop dedupe state so the next subscribed
+    // snapshot can re-seed without emitting historical fills as live.
+    this.ws.onStateChange((connected) => {
+      if (!connected) this.seenFillIds.clear();
+    });
   }
 
   async connect(): Promise<void> {
@@ -132,6 +140,7 @@ export class ArcusVenue implements Venue {
 
   async close(): Promise<void> {
     this.disarmDeadMansSwitch();
+    this.seenFillIds.clear();
     this.ws.close();
   }
 
@@ -603,8 +612,17 @@ export class ArcusVenue implements Venue {
             : contents
               ? [contents as RawFill]
               : [];
+        // Subscribe ACK often includes a historical snapshot. Seed dedupe only —
+        // do not emit (would inflate session volume by ~lifetime recent fills).
+        if (msg.type === "subscribed") {
+          for (const raw of fills) {
+            this.rememberFillId(this.fillDedupeKey(normalizeFill(raw)));
+          }
+          break;
+        }
         for (const raw of fills) {
           const fill = normalizeFill(raw);
+          if (!this.rememberFillId(this.fillDedupeKey(fill))) continue;
           for (const cb of this.fillCbs) cb(fill);
         }
         break;
@@ -652,6 +670,22 @@ export class ArcusVenue implements Venue {
         break;
       }
     }
+  }
+
+  private fillDedupeKey(fill: Fill): string {
+    if (fill.fillId) return fill.fillId;
+    return `${fill.orderId}|${fill.price}|${fill.size}|${fill.timestamp}`;
+  }
+
+  /** @returns true if newly recorded (caller should emit), false if duplicate. */
+  private rememberFillId(id: string): boolean {
+    if (this.seenFillIds.has(id)) return false;
+    this.seenFillIds.add(id);
+    if (this.seenFillIds.size > ArcusVenue.SEEN_FILL_IDS_MAX) {
+      const oldest = this.seenFillIds.values().next().value;
+      if (oldest !== undefined) this.seenFillIds.delete(oldest);
+    }
+    return true;
   }
 }
 

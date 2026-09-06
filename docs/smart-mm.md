@@ -80,3 +80,10 @@ resting quotes, and emits `stopped` so the session kill+flatten runs immediately
 Residual overshoot can still occur while flattening a large open position after
 the line is crossed (mark gaps / IOC exit). The bot will not keep quoting past
 the stop.
+
+## Session volume
+
+Reported session volume is Σ price×size from **live** venue fills after the
+bot starts (Arcus: ignore `userFills` subscribe snapshot; dedupe fillIds).
+Pre-session historical fills must not inflate volume or CPM.
+
