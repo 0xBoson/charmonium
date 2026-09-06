@@ -46,10 +46,6 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
   const allInCpm = stats?.allInCPM ?? 0;
   const estFeeCpm = est.data?.estimatedFeeCPM ?? est.data?.estimatedCPM;
   const makerFrac = stats?.makerFraction ?? 1;
-  const feeDelta =
-    hasVolume && estFeeCpm !== undefined ? feeCpm - estFeeCpm : undefined;
-  const feeOnTarget =
-    feeDelta === undefined || (estFeeCpm !== undefined && feeDelta <= estFeeCpm * 0.15);
 
   const uptimeSec = startedAt ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0;
   const uptime = formatUptime(uptimeSec);
@@ -150,50 +146,17 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
           <div className="mb-1 text-2xs uppercase tracking-[0.18em] text-ink-faint">
             All-in CPM
           </div>
-          <div className="flex items-end justify-between gap-3">
-            <div
-              className={clsx(
-                "font-mono text-3xl font-bold tracking-tight tnum leading-none",
-                !hasVolume
-                  ? "text-ink-faint"
-                  : allInCpm <= (estFeeCpm ?? Infinity)
-                    ? "text-mint"
-                    : "text-amber",
-              )}
-            >
-              {hasVolume ? fmtCpm(allInCpm) : "—"}
-            </div>
-            <div className="pb-0.5 text-right text-2xs text-ink-dim space-y-0.5">
-              <div>
-                Fee{" "}
-                <span className="font-mono text-ink tnum">
-                  {hasVolume ? fmtCpm(feeCpm) : "—"}
-                </span>
-              </div>
-              <div>
-                Est{" "}
-                <span className="font-mono text-amber tnum">
-                  {estFeeCpm !== undefined ? fmtCpm(estFeeCpm) : "—"}
-                </span>
-              </div>
-              {feeDelta !== undefined && (
-                <div>
-                  Δ{" "}
-                  <span
-                    className={clsx(
-                      "font-mono tnum",
-                      feeOnTarget ? "text-mint" : "text-amber",
-                    )}
-                  >
-                    {feeDelta >= 0 ? "+" : ""}
-                    {fmtCpm(feeDelta)}
-                  </span>
-                  {makerFrac >= 0.95 && (
-                    <span className="ml-1 text-ink-faint">fee↔fee</span>
-                  )}
-                </div>
-              )}
-            </div>
+          <div
+            className={clsx(
+              "font-mono text-3xl font-bold tracking-tight tnum leading-none",
+              !hasVolume
+                ? "text-ink-faint"
+                : allInCpm <= (estFeeCpm ?? Infinity)
+                  ? "text-mint"
+                  : "text-amber",
+            )}
+          >
+            {hasVolume ? fmtCpm(allInCpm) : "—"}
           </div>
         </div>
 
