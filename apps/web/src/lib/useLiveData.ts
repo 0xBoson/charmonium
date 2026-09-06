@@ -14,6 +14,7 @@ import type { BotEvent } from "@charmonium/shared";
 export function useLiveData() {
   const setHealth = useApp((s) => s.setHealth);
   const setStreamUp = useApp((s) => s.setStreamUp);
+  const markConnectionLost = useApp((s) => s.markConnectionLost);
   const setMarkets = useApp((s) => s.setMarkets);
   const setAccount = useApp((s) => s.setAccount);
   const setOrders = useApp((s) => s.setOrders);
@@ -27,7 +28,14 @@ export function useLiveData() {
     api
       .health()
       .then((h) => alive && setHealth(h))
-      .catch((err) => console.warn("[useLiveData] Health check failed:", err));
+      .catch((err) => {
+        console.warn("[useLiveData] Health check failed:", err);
+        if (alive) {
+          markConnectionLost(
+            "API unreachable — /api/health failed. LIVE cleared; if the API process died mid-run, flatten any open venue position manually.",
+          );
+        }
+      });
 
     api
       .markets()
@@ -58,11 +66,17 @@ export function useLiveData() {
     }
 
     // Poll health + account lightly; live changes arrive via the stream.
+    // Health failure while UI thought bot was LIVE must clear sticky LIVE.
     const poll = setInterval(() => {
       api
         .health()
         .then((h) => alive && setHealth(h))
-        .catch(() => {});
+        .catch(() => {
+          if (!alive) return;
+          markConnectionLost(
+            "API unreachable — /api/health failed. LIVE cleared; if the API process died mid-run, flatten any open venue position manually.",
+          );
+        });
       void refreshAccount();
       void refreshOrders();
     }, 10_000);
@@ -83,5 +97,14 @@ export function useLiveData() {
       clearInterval(poll);
       close();
     };
-  }, [setHealth, setStreamUp, setMarkets, setAccount, setOrders, applyStream, applyBotEvent]);
+  }, [
+    setHealth,
+    setStreamUp,
+    markConnectionLost,
+    setMarkets,
+    setAccount,
+    setOrders,
+    applyStream,
+    applyBotEvent,
+  ]);
 }

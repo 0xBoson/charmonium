@@ -35,6 +35,8 @@ import {
 
 /** Dead Man's Switch timeout — the venue auto-cancels if no heartbeat in this window. */
 const DMS_TIMEOUT_SEC = 30;
+/** Sustained venue WS down while bot running → halt+flatten (covers reconnect window). */
+const STREAM_DOWN_HALT_MS = 20_000;
 
 /**
  * Owns the live venue connection for the local operator. Independent of any GUI
@@ -58,6 +60,10 @@ export class VenueSession {
   private endingRun = false;
   /** True while stopBot drives kill+flatten (skip emit-callback duplicate). */
   private sessionStopping = false;
+  private streamStateUnsub?: () => void;
+  private streamDownTimer?: ReturnType<typeof setTimeout>;
+  /** True while halt-on-stream-loss teardown is in flight. */
+  private streamLossHalting = false;
   readonly registry = new OrderRegistry();
 
   constructor(private readonly hub: EventHub) {}
@@ -203,9 +209,77 @@ export class VenueSession {
       this.registry.applyUpdate(o);
       this.hub.emitStream("orders", o);
     });
+    this.wireStreamState(venue);
+  }
+
+  /**
+   * If the venue WS dies while the bot is running, wait a grace window (covers
+   * brief reconnects) then halt+flatten via stopBot so inventory is not left
+   * bleeding with a half-alive engine and a blind UI.
+   */
+  private wireStreamState(venue: Venue): void {
+    this.clearStreamDownTimer();
+    this.streamStateUnsub?.();
+    this.streamStateUnsub = undefined;
+    if (typeof venue.onStreamState !== "function") return;
+    this.streamStateUnsub = venue.onStreamState((connected) => {
+      if (connected) {
+        this.clearStreamDownTimer();
+        return;
+      }
+      if (!this.botRunning || this.sessionStopping || this.streamLossHalting) {
+        return;
+      }
+      if (this.streamDownTimer) return; // already counting
+      this.hub.emit({
+        type: "error",
+        message:
+          "Venue WebSocket down — will halt & flatten if not restored shortly.",
+        recoverable: true,
+      });
+      this.streamDownTimer = setTimeout(() => {
+        this.streamDownTimer = undefined;
+        void this.haltOnVenueStreamLoss();
+      }, STREAM_DOWN_HALT_MS);
+    });
+  }
+
+  private clearStreamDownTimer(): void {
+    if (this.streamDownTimer) {
+      clearTimeout(this.streamDownTimer);
+      this.streamDownTimer = undefined;
+    }
+  }
+
+  private async haltOnVenueStreamLoss(): Promise<void> {
+    if (!this.botRunning || this.sessionStopping || this.streamLossHalting) {
+      return;
+    }
+    this.streamLossHalting = true;
+    const reason = "venue stream lost";
+    try {
+      this.hub.emit({
+        type: "error",
+        message:
+          "Venue WebSocket lost — halting bot and flattening open inventory.",
+        recoverable: true,
+      });
+      await this.stopBot(reason);
+    } catch (e) {
+      this.hub.emit({
+        type: "error",
+        message: `halt after venue stream loss failed: ${(e as Error).message}`,
+        recoverable: false,
+      });
+    } finally {
+      this.streamLossHalting = false;
+    }
   }
 
   async disconnect(): Promise<void> {
+    this.clearStreamDownTimer();
+    this.streamStateUnsub?.();
+    this.streamStateUnsub = undefined;
     if (this.engine) {
       await this.engine.stop("disconnect", { detachFeeds: true }).catch(() => {});
       await this.endActiveRun("disconnect").catch(() => {});

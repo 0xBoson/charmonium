@@ -120,6 +120,11 @@ export class ArcusVenue implements Venue {
     });
   }
 
+  /** Forward venue WS up/down so the session can halt+flatten on sustained loss. */
+  onStreamState(cb: (connected: boolean) => void): Unsubscribe {
+    return this.ws.onStateChange(cb);
+  }
+
   async connect(): Promise<void> {
     await this.ws.connect();
     await this.refreshMarketsCache();

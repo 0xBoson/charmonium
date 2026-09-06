@@ -20,6 +20,7 @@ Every release that changes behavior **must**:
 
 | Version | Summary |
 |---------|---------|
+| [1.1.3](./1.1.3.md) | Reliability: clear sticky LIVE on desk/API death; halt+flatten on sustained venue WS loss |
 | [1.1.2](./1.1.2.md) | Restore volume capacity (undo 1.1.1 strangling); keep exposure clamp; soft-stop off |
 | [1.1.1](./1.1.1.md) | Enforce inventory Q (exposure-aware entry), earlier flatten / soft-stop, cut all-in CPM |
 | 1.1.0 | Formula-faithful AS/Guéant quoting with honest calibration (pre-dates this folder) |

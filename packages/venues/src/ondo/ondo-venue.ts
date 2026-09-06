@@ -73,6 +73,10 @@ export class OndoVenue implements Venue {
     this.ws.close();
   }
 
+  onStreamState(cb: (connected: boolean) => void): Unsubscribe {
+    return this.ws.onStateChange(cb);
+  }
+
   // ---- Market data ----
 
   async getMarkets(): Promise<Market[]> {

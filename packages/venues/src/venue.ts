@@ -67,6 +67,13 @@ export interface Venue {
 
   /** Stop the Dead Man's Switch heartbeat (e.g. clean shutdown). */
   disarmDeadMansSwitch(): void;
+
+  /**
+   * Optional: notify when the venue market/private WebSocket drops or recovers.
+   * Session uses a sustained-down grace window to halt+flatten while the process
+   * is still alive (process death cannot self-flatten).
+   */
+  onStreamState?(cb: (connected: boolean) => void): Unsubscribe;
 }
 
 export interface AccountBalance {

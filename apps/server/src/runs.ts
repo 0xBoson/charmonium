@@ -130,7 +130,13 @@ export function classifyEndReason(reason: string): RunEndReason {
     return "risk-halt";
   }
   if (r.includes("kill")) return "kill";
-  if (r.includes("disconnect")) return "disconnect";
+  if (
+    r.includes("disconnect") ||
+    r.includes("stream lost") ||
+    r.includes("venue stream")
+  ) {
+    return "disconnect";
+  }
   if (r.includes("operator") || r.includes("user") || r.includes("stop")) {
     return "user_stop";
   }

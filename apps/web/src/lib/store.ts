@@ -116,6 +116,8 @@ interface AppState {
 
   setHealth: (h: Health) => void;
   setStreamUp: (up: boolean) => void;
+  /** Clear sticky LIVE when desk WS / API is unreachable while UI thought bot was running. */
+  markConnectionLost: (message: string) => void;
   setMarkets: (m: Market[]) => void;
   setAccount: (b: Balance | undefined, p: Position[]) => void;
   setOrders: (o: OpenOrder[]) => void;
@@ -158,12 +160,43 @@ export const useApp = create<AppState>((set) => ({
   botRunning: false,
 
   setHealth: (health) =>
-    set((s) => ({
-      health,
-      botRunning: health.botRunning ?? s.botRunning,
-      botConfig: health.botConfig ?? s.botConfig,
-    })),
-  setStreamUp: (streamUp) => set({ streamUp }),
+    set((s) => {
+      // Desk WS down => never show LIVE even if /api/health still answers.
+      const serverRunning = Boolean(health.botRunning);
+      const botRunning = s.streamUp && serverRunning;
+      return {
+        health,
+        botRunning,
+        botConfig: serverRunning
+          ? (health.botConfig ?? s.botConfig)
+          : undefined,
+      };
+    }),
+  setStreamUp: (streamUp) =>
+    set((s) => {
+      if (streamUp) return { streamUp: true };
+      // Desk WS down while UI thought bot was running — drop LIVE immediately.
+      if (!s.botRunning) return { streamUp: false };
+      return {
+        streamUp: false,
+        botRunning: false,
+        botNotice: {
+          message:
+            "Connection lost — desk WebSocket down. LIVE cleared; if the API process died, flatten manually on the venue (server cannot self-flatten after process death).",
+          recoverable: true,
+          ts: Date.now(),
+        },
+      };
+    }),
+  markConnectionLost: (message) =>
+    set((s) => {
+      // Only clear sticky LIVE; idle desk need not banner on transient health blips.
+      if (!s.botRunning) return {};
+      return {
+        botRunning: false,
+        botNotice: { message, recoverable: true, ts: Date.now() },
+      };
+    }),
   setMarkets: (markets) =>
     set((s) => ({
       markets,

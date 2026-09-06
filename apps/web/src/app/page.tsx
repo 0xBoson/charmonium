@@ -22,6 +22,7 @@ export default function Page() {
   const refreshHealth = () => api.health().then(setHealth).catch(() => {});
   const connected = useApp((s) => s.health?.connected ?? false);
   const botRunning = useApp((s) => s.botRunning);
+  const botNotice = useApp((s) => s.botNotice);
 
   const start = async () => {
     const s = useApp.getState();
@@ -63,6 +64,17 @@ export default function Page() {
       />
 
       <main className="mx-auto max-w-[1400px] px-4 py-4">
+        {!botRunning && botNotice && (
+          <div
+            className={`mb-3 rounded border px-3 py-2 text-xs ${
+              botNotice.recoverable
+                ? "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                : "border-rose/40 bg-rose/10 text-rose"
+            }`}
+          >
+            {botNotice.message}
+          </div>
+        )}
         {tab === "history" ? (
           <HistoryPanel />
         ) : botRunning ? (
