@@ -20,6 +20,8 @@ Every release that changes behavior **must**:
 
 | Version | Summary |
 |---------|---------|
+| [1.1.6](./1.1.6.md) | Desk spacing: order book / metrics / inventory |
+| [1.1.5](./1.1.5.md) | Desk: drop Fee/Est/Δ beside All-in CPM |
 | [1.1.4](./1.1.4.md) | pm2 supervision for local API/web (no-watch API start; durable vs concurrently) |
 | [1.1.3](./1.1.3.md) | Reliability: clear sticky LIVE on desk/API death; halt+flatten on sustained venue WS loss |
 | [1.1.2](./1.1.2.md) | Restore volume capacity (undo 1.1.1 strangling); keep exposure clamp; soft-stop off |

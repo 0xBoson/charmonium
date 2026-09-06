@@ -112,7 +112,7 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
   return (
     <div className="animate-rise flex flex-col gap-2.5">
       {/* Status strip */}
-      <div className="flex flex-wrap items-center gap-2.5 rounded border border-line bg-charcoal-900/80 px-3 py-1.5 text-2xs">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5.5 rounded border border-line bg-charcoal-900/80 px-3 py-1.5 text-2xs">
         <span className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-mint">
           <span className="relative flex h-1.5 w-1.5">
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-mint/50" />
@@ -167,8 +167,8 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
             </span>
             <span className="text-2xs text-ink-faint">short ← → long</span>
           </div>
-          <div className="flex items-baseline gap-2">
-            <span
+          <div className="space-y-1">
+            <div
               className={clsx(
                 "font-mono text-2xl font-semibold tnum leading-none",
                 netInventory.size === 0
@@ -179,14 +179,17 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
               )}
             >
               {netInventory.size > 0 ? "+" : ""}
-              {fmtNum(netInventory.size, 4)}
-            </span>
-            <span className="text-2xs text-ink-dim">
-              {sym} · {fmtUsd(netInventory.notional, { compact: true })}
-            </span>
+              {fmtNum(netInventory.size, 4)}{" "}
+              <span className="text-sm font-normal text-ink-dim">{sym}</span>
+            </div>
+            <div className="font-mono text-xs text-ink-dim tnum">
+              {fmtUsd(netInventory.notional, { compact: true })}
+            </div>
           </div>
-          <ImbalanceBar pct={imbalance} long={netInventory.long} />
-          <div className="mt-1.5 flex justify-between text-2xs text-ink-dim">
+          <div className="mt-3">
+            <ImbalanceBar pct={imbalance} long={netInventory.long} />
+          </div>
+          <div className="mt-2 flex justify-between gap-3 text-2xs text-ink-dim">
             <span>
               Imbalance <span className="font-mono text-ink tnum">{fmtPct(imbalance, 0)}</span>
             </span>
@@ -224,22 +227,22 @@ export function LiveMonitor({ onStopped }: { onStopped: () => void }) {
           {!top ? (
             <Empty>Waiting for book…</Empty>
           ) : (
-            <div className="grid h-full grid-cols-3 items-center gap-2">
-              <div>
-                <div className="text-2xs text-ink-faint">Bid</div>
-                <div className="font-mono text-sm text-mint tnum">
+            <div className="grid h-full grid-cols-3 items-center gap-3 px-1">
+              <div className="space-y-1">
+                <div className="text-2xs uppercase tracking-wider text-ink-faint">Bid</div>
+                <div className="font-mono text-sm leading-tight text-mint tnum">
                   {top.bid ? fmtNum(top.bid, 2) : "—"}
                 </div>
               </div>
-              <div className="text-center">
-                <div className="font-mono text-base text-ink tnum">
+              <div className="space-y-1 text-center">
+                <div className="text-2xs uppercase tracking-wider text-ink-faint">Mid</div>
+                <div className="font-mono text-base leading-tight text-ink tnum">
                   {top.mid ? fmtNum(top.mid, 2) : "—"}
                 </div>
-                <div className="text-2xs text-ink-faint">mid</div>
               </div>
-              <div className="text-right">
-                <div className="text-2xs text-ink-faint">Ask</div>
-                <div className="font-mono text-sm text-rose tnum">
+              <div className="space-y-1 text-right">
+                <div className="text-2xs uppercase tracking-wider text-ink-faint">Ask</div>
+                <div className="font-mono text-sm leading-tight text-rose tnum">
                   {top.ask ? fmtNum(top.ask, 2) : "—"}
                 </div>
               </div>
@@ -381,11 +384,13 @@ function Metric({
   accent?: "mint" | "amber" | "rose";
 }) {
   return (
-    <div className="rounded border border-line bg-charcoal-900/80 px-2.5 py-1.5">
-      <div className="text-2xs uppercase tracking-wider text-ink-faint">{label}</div>
+    <div className="rounded border border-line bg-charcoal-900/80 px-3 py-2">
+      <div className="mb-1 text-2xs uppercase tracking-wider text-ink-faint leading-none">
+        {label}
+      </div>
       <div
         className={clsx(
-          "mt-0.5 font-mono text-sm font-semibold tnum",
+          "font-mono text-sm font-semibold leading-tight tnum",
           accent === "mint"
             ? "text-mint"
             : accent === "amber"
@@ -421,7 +426,7 @@ function Panel({
         className,
       )}
     >
-      <div className="mb-2 flex shrink-0 items-baseline justify-between">
+      <div className="mb-3 flex shrink-0 items-baseline justify-between gap-2">
         <h3 className="text-2xs uppercase tracking-[0.16em] text-ink-faint">{title}</h3>
         {subtitle && (
           <span className="font-mono text-2xs text-ink-dim tnum">{subtitle}</span>
