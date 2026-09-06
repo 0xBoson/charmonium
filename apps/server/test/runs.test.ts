@@ -68,6 +68,8 @@ describe("run history", () => {
     expect(runs[0]!.endedAt).toBeDefined();
     expect(runs[0]!.reason).toBe("user_stop");
     expect(runs[0]!.durationSec).toBeGreaterThanOrEqual(0);
+    expect(runs[0]!.totalPnl).toBeDefined();
+    expect(runs[0]!.flatAtEnd).toBe(true);
 
     await session.disconnect();
   });

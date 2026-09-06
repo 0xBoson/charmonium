@@ -50,6 +50,8 @@ export async function finalizeRun(
     fees?: number;
     realizedPnl?: number;
     unrealizedPnlAtEnd?: number;
+    totalPnl?: number;
+    flatAtEnd?: boolean;
     feeCPM?: number;
     allInCPM?: number;
     makerFraction?: number;

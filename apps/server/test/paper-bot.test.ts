@@ -98,7 +98,10 @@ describe("paper bot gate", () => {
     }
 
     // Stop => engine cancels + kill switch verifies no resting orders remain.
-    const result = await session.stopBot();
+    // stopBot waits briefly for flatten fills (setTimeout); advance fake timers.
+    const stopP = session.stopBot();
+    await vi.advanceTimersByTimeAsync(1_000);
+    const result = await stopP;
     expect(result.verified).toBe(true);
     expect(result.remaining).toBe(0);
     expect(result.flat).toBe(true);
@@ -136,7 +139,9 @@ describe("flatten on stop", () => {
     // Watch book so IOC flatten can see touch.
     session.watchBook("BTC-USD.P");
 
-    const result = await session.stopBot("operator stop");
+    const stopP = session.stopBot("operator stop");
+    await vi.advanceTimersByTimeAsync(1_000);
+    const result = await stopP;
     expect(result.flat).toBe(true);
     expect(result.verified).toBe(true);
 

@@ -282,6 +282,10 @@ export const RunRecordSchema = z.object({
   fees: z.number().optional(),
   realizedPnl: z.number().optional(),
   unrealizedPnlAtEnd: z.number().optional(),
+  /** Closed-session total PnL (realized + residual unrealized after flatten). */
+  totalPnl: z.number().optional(),
+  /** True when kill+flatten verified flat before recording the run. */
+  flatAtEnd: z.boolean().optional(),
   feeCPM: z.number().optional(),
   allInCPM: z.number().optional(),
   makerFraction: z.number().optional(),

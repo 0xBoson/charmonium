@@ -44,3 +44,17 @@ export function computeCpmMetrics(input: CpmInput): CpmMetrics {
 export function roundCpm(n: number): number {
   return Math.round(n * 100) / 100;
 }
+
+
+/**
+ * History primary PnL: prefer stored totalPnl (closed-session), else
+ * realized + unrealizedAtEnd for back-compat with older runs.
+ */
+export function resolveRunTotalPnl(r: {
+  totalPnl?: number;
+  realizedPnl?: number;
+  unrealizedPnlAtEnd?: number;
+}): number {
+  if (r.totalPnl !== undefined && Number.isFinite(r.totalPnl)) return r.totalPnl;
+  return (r.realizedPnl ?? 0) + (r.unrealizedPnlAtEnd ?? 0);
+}

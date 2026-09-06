@@ -44,6 +44,18 @@ function marketSym(market?: string): string {
   return market.replace("-USD.P", "");
 }
 
+
+/** Prefer closed-session totalPnl; fall back for older runs. */
+function runTotalPnl(r: {
+  totalPnl?: number;
+  realizedPnl?: number;
+  unrealizedPnlAtEnd?: number;
+}): number {
+  if (r.totalPnl !== undefined && Number.isFinite(r.totalPnl)) return r.totalPnl;
+  return (r.realizedPnl ?? 0) + (r.unrealizedPnlAtEnd ?? 0);
+}
+
+
 function ReasonBadge({ reason }: { reason?: string }) {
   const label =
     reason === "risk-halt"
@@ -118,8 +130,8 @@ export function HistoryPanel() {
       withCpm.length > 0
         ? withCpm.reduce((acc, r) => acc + (r.allInCPM ?? 0), 0) / withCpm.length
         : undefined;
-    const totalRealized = runs.reduce((acc, r) => acc + (r.realizedPnl ?? 0), 0);
-    return { totalRuns, totalVolume, avgAllIn, totalRealized, withCpm: withCpm.length };
+    const totalPnl = runs.reduce((acc, r) => acc + runTotalPnl(r), 0);
+    return { totalRuns, totalVolume, avgAllIn, totalPnl, withCpm: withCpm.length };
   }, [runs]);
 
   return (
@@ -156,9 +168,9 @@ export function HistoryPanel() {
           hint={summary.withCpm > 0 ? `${summary.withCpm} with vol` : undefined}
         />
         <SummaryStat
-          label="Realized PnL"
-          value={fmtSignedUsd(summary.totalRealized)}
-          accent={summary.totalRealized >= 0 ? "mint" : "rose"}
+          label="Total PnL"
+          value={fmtSignedUsd(summary.totalPnl)}
+          accent={summary.totalPnl >= 0 ? "mint" : "rose"}
         />
       </div>
 
@@ -194,7 +206,7 @@ export function HistoryPanel() {
             <ul className="divide-y divide-line">
               {runs.map((r) => {
                 const active = selected?.id === r.id;
-                const pnl = r.realizedPnl ?? 0;
+                const pnl = runTotalPnl(r);
                 return (
                   <li key={r.id}>
                     <button
@@ -244,7 +256,7 @@ export function HistoryPanel() {
                           }
                         />
                         <MiniStat
-                          label="Realized"
+                          label="Total PnL"
                           value={fmtSignedUsd(pnl)}
                           accent={pnl >= 0 ? "mint" : "rose"}
                         />
@@ -323,9 +335,13 @@ export function HistoryPanel() {
                 />
                 <DetailRow label="Fees" value={fmtUsd(selected.fees ?? 0)} />
                 <DetailRow
+                  label="Total PnL"
+                  value={fmtSignedUsd(runTotalPnl(selected))}
+                  accent={runTotalPnl(selected) >= 0 ? "mint" : "rose"}
+                />
+                <DetailRow
                   label="Realized"
                   value={fmtSignedUsd(selected.realizedPnl ?? 0)}
-                  accent={(selected.realizedPnl ?? 0) >= 0 ? "mint" : "rose"}
                 />
                 <DetailRow
                   label="Unrealized@end"

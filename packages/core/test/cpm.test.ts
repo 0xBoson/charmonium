@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeCpmMetrics, roundCpm } from "../src/cpm.ts";
+import { computeCpmMetrics, roundCpm, resolveRunTotalPnl } from "../src/cpm.ts";
 import { resolveModeParams, MODE_PARAMS } from "../src/params.ts";
 import type { BotConfig } from "@charmonium/shared";
 
@@ -64,6 +64,45 @@ describe("computeCpmMetrics", () => {
     // fee = 80/5e5*1e6 = 160; all-in = (80-10-(-5))/5e5*1e6 = 75/5e5*1e6 = 150
     expect(roundCpm(a.feeCPM)).toBe(160);
     expect(roundCpm(a.allInCPM)).toBe(150);
+  });
+
+  it("closed-session allInCPM uses total PnL with unrealized=0", () => {
+    // After flatten: fees 0.20, closed total PnL +0.08 on $2k vol
+    // all-in cost = 0.20 - 0.08 - 0 = 0.12 => CPM 60
+    const m = computeCpmMetrics({
+      volume: 2_000,
+      feesTotal: 0.2,
+      realizedPnl: 0.08,
+      unrealizedPnl: 0,
+    });
+    expect(roundCpm(m.feeCPM)).toBe(100);
+    expect(roundCpm(m.allInCPM)).toBe(60);
+  });
+});
+
+describe("resolveRunTotalPnl", () => {
+  it("prefers totalPnl when present", () => {
+    expect(
+      resolveRunTotalPnl({
+        totalPnl: 12.5,
+        realizedPnl: 10,
+        unrealizedPnlAtEnd: 3,
+      }),
+    ).toBe(12.5);
+  });
+
+  it("falls back to realized + unrealizedAtEnd for older runs", () => {
+    expect(
+      resolveRunTotalPnl({
+        realizedPnl: 10,
+        unrealizedPnlAtEnd: -2.5,
+      }),
+    ).toBe(7.5);
+  });
+
+  it("treats missing components as zero", () => {
+    expect(resolveRunTotalPnl({})).toBe(0);
+    expect(resolveRunTotalPnl({ realizedPnl: 4 })).toBe(4);
   });
 });
 

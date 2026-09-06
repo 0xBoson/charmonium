@@ -179,6 +179,7 @@ export class BotEngine {
     this.resetState();
 
     const { venue, market } = this.deps;
+    this.detachFeeds(); // drop any leftover subs from a prior stop-without-dispose
     this.unsubBook = venue.subscribeBook(market.symbol, (b) => {
       this.lastBook = b;
       // Mark-to-market stop-loss: do not wait for the next refresh cycle.
@@ -194,7 +195,15 @@ export class BotEngine {
     this.timer.unref?.();
   }
 
-  async stop(reason: string): Promise<void> {
+  /**
+   * Stop quoting: clear timers and cancel resting quotes.
+   * By default fill/book subscriptions stay alive so session kill+flatten IOC
+   * fills still update realized PnL / volume before dispose/detachFeeds.
+   */
+  async stop(
+    reason: string,
+    opts?: { detachFeeds?: boolean },
+  ): Promise<void> {
     if (this.stopping) return;
     this.stopping = true;
     if (this.timer) {
@@ -205,10 +214,10 @@ export class BotEngine {
       clearTimeout(this.fillRetickTimer);
       this.fillRetickTimer = undefined;
     }
-    this.unsubBook?.();
-    this.unsubFills?.();
-    this.unsubBook = undefined;
-    this.unsubFills = undefined;
+
+    if (opts?.detachFeeds) {
+      this.detachFeeds();
+    }
 
     const ids = [...this.orders.keys()];
     if (ids.length > 0) {
@@ -221,6 +230,19 @@ export class BotEngine {
     this.orders.clear();
     this.deps.emit({ type: "stopped", reason });
     this.stopping = false;
+  }
+
+  /** Unsubscribe book + fill feeds (call after flatten fills have landed). */
+  detachFeeds(): void {
+    this.unsubBook?.();
+    this.unsubFills?.();
+    this.unsubBook = undefined;
+    this.unsubFills = undefined;
+  }
+
+  /** Alias for detachFeeds — tear down subscriptions after session finalize. */
+  dispose(): void {
+    this.detachFeeds();
   }
 
   /** One quoting cycle. Guarded against overlap while awaiting venue writes. */
@@ -561,6 +583,7 @@ export class BotEngine {
     const size = Number(f.size);
     if (!(price > 0) || !(size > 0)) return;
 
+    // Volume = Σ price×size from the venue fill stream (no double-count).
     this.volume += price * size;
     this.feesTotal += Number(f.fee) || 0;
     if (f.isMaker) this.makerVolume += price * size;

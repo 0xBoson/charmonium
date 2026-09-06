@@ -27,7 +27,7 @@ export {
   type ModeParams,
   type BiasParams,
 } from "./params.ts";
-export { computeCpmMetrics, roundCpm, type CpmInput, type CpmMetrics } from "./cpm.ts";
+export { computeCpmMetrics, roundCpm, resolveRunTotalPnl, type CpmInput, type CpmMetrics } from "./cpm.ts";
 export {
   reconcile,
   type DesiredQuote,

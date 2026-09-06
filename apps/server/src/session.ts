@@ -6,7 +6,7 @@ import {
   type PaperVenueOptions,
   type PaperVenue,
 } from "@charmonium/venues";
-import { BotEngine } from "@charmonium/core";
+import { BotEngine, computeCpmMetrics } from "@charmonium/core";
 import type {
   Market,
   Position,
@@ -207,7 +207,7 @@ export class VenueSession {
 
   async disconnect(): Promise<void> {
     if (this.engine) {
-      await this.engine.stop("disconnect").catch(() => {});
+      await this.engine.stop("disconnect", { detachFeeds: true }).catch(() => {});
       await this.endActiveRun("disconnect").catch(() => {});
       this.engine = undefined;
       this.botConfig = undefined;
@@ -572,7 +572,7 @@ export class VenueSession {
       market,
       emit: (e) => {
         this.hub.emit(e);
-        // Risk-halt / engine self-stop: flatten + record run.
+        // Risk-halt / engine self-stop: flatten while feeds still live, then record.
         // skip when stopBot() owns the teardown (sessionStopping).
         if (
           e.type === "stopped" &&
@@ -582,18 +582,23 @@ export class VenueSession {
         ) {
           const reason = e.reason;
           const eng = this.engine;
+          const market = this.botConfig?.market ?? config.market;
           this.engine = undefined;
           this.botConfig = undefined;
           void (async () => {
+            let flat = false;
             try {
-              await this.killAll({
-                market: config.market,
-                reason,
-              });
+              // Feeds stay subscribed (stop default) so flatten IOCs hit onFill.
+              const kill = await this.killAll({ market, reason });
+              flat = kill.flat;
             } catch {
               /* best-effort */
             }
-            await this.endActiveRun(reason, eng).catch(() => {});
+            await this.waitForFlattenFills(market, flat).catch(() => {});
+            await this.endActiveRun(reason, eng, { flatAtEnd: flat }).catch(
+              () => {},
+            );
+            eng.dispose();
           })();
         }
       },
@@ -614,21 +619,64 @@ export class VenueSession {
       const eng = this.engine;
       const market = this.botConfig?.market;
       if (this.engine) {
+        // Keep fill/book feeds until after flatten so IOC closes update realized.
         await this.engine.stop(reason);
         this.engine = undefined;
       }
       this.botConfig = undefined;
       const result = await this.killAll({ market, reason });
-      await this.endActiveRun(reason, eng).catch(() => {});
+      await this.waitForFlattenFills(market, result.flat).catch(() => {});
+      await this.endActiveRun(reason, eng, { flatAtEnd: result.flat }).catch(
+        () => {},
+      );
+      eng?.dispose();
       return result;
     } finally {
       this.sessionStopping = false;
     }
   }
 
+  /**
+   * After kill+flatten, give the WS fill stream a short window to land so
+   * engine onFill updates realized/volume before we snapshot History metrics.
+   * Polls positions until flat or ~500ms timeout.
+   */
+  private async waitForFlattenFills(
+    market: string | undefined,
+    alreadyFlat: boolean,
+  ): Promise<void> {
+    const timeoutMs = 500;
+    const pollMs = 50;
+    if (alreadyFlat) {
+      // Still brief settle for fill WS even when REST already reports flat.
+      await sleep(Math.min(300, timeoutMs));
+      return;
+    }
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const positions = await this.getPositions();
+        const remaining = positions.filter((p) => {
+          const sz = Number(p.size);
+          if (!(Math.abs(sz) > 1e-12)) return false;
+          if (market && p.market !== market) return false;
+          return true;
+        });
+        if (remaining.length === 0) {
+          await sleep(100); // tiny settle for last fill event
+          return;
+        }
+      } catch {
+        /* ignore transient read errors */
+      }
+      await sleep(pollMs);
+    }
+  }
+
   private async endActiveRun(
     reason: string,
     eng?: BotEngine,
+    opts?: { flatAtEnd?: boolean },
   ): Promise<void> {
     if (this.endingRun) return;
     const id = this.activeRunId;
@@ -637,15 +685,54 @@ export class VenueSession {
     try {
       const snap = eng?.getMetricsSnapshot();
       const endedAt = Date.now();
+      const flatAtEnd = opts?.flatAtEnd;
+
+      let realizedPnl = snap?.realizedPnl;
+      let unrealizedPnlAtEnd = snap?.unrealizedPnl;
+      let feeCPM = snap?.feeCPM;
+      let allInCPM = snap?.allInCPM;
+      let totalPnl: number | undefined;
+
+      if (snap) {
+        // Always capture economic total = realized + residual mark.
+        totalPnl = snap.realizedPnl + snap.unrealizedPnl;
+        if (flatAtEnd === true) {
+          // Flatten fills should have moved PnL into realized; residual mark
+          // is noise — store total as closed PnL and recompute all-in CPM
+          // with unrealized=0 so History CPM matches the closed session.
+          unrealizedPnlAtEnd = snap.unrealizedPnl; // residual (ideally ~0)
+          const closed = computeCpmMetrics({
+            volume: snap.volume,
+            feesTotal: snap.feesTotal,
+            realizedPnl: totalPnl,
+            unrealizedPnl: 0,
+          });
+          feeCPM = closed.feeCPM;
+          allInCPM = closed.allInCPM;
+        } else if (flatAtEnd === false) {
+          // Not flat: total includes open mark; allInCPM keeps both components.
+          const open = computeCpmMetrics({
+            volume: snap.volume,
+            feesTotal: snap.feesTotal,
+            realizedPnl: snap.realizedPnl,
+            unrealizedPnl: snap.unrealizedPnl,
+          });
+          feeCPM = open.feeCPM;
+          allInCPM = open.allInCPM;
+        }
+      }
+
       await finalizeRun(id, {
         endedAt,
         reason: classifyEndReason(reason),
         volume: snap?.volume,
         fees: snap?.feesTotal,
-        realizedPnl: snap?.realizedPnl,
-        unrealizedPnlAtEnd: snap?.unrealizedPnl,
-        feeCPM: snap?.feeCPM,
-        allInCPM: snap?.allInCPM,
+        realizedPnl,
+        unrealizedPnlAtEnd,
+        totalPnl,
+        flatAtEnd,
+        feeCPM,
+        allInCPM,
         makerFraction: snap?.makerFraction,
         durationSec: Math.max(0, (endedAt - this.runStartedAt) / 1000),
         maxInventoryPct: snap?.maxInventoryPct,
@@ -670,4 +757,8 @@ export class VenueSession {
 function formatInc(value: number, increment: string): string {
   const decimals = (increment.split(".")[1] ?? "").length;
   return value.toFixed(decimals);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }

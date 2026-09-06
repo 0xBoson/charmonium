@@ -399,3 +399,49 @@ function fill(orderId: string, side: "buy" | "sell", price: number, size: number
     timestamp: 0,
   };
 }
+
+describe("BotEngine stop feed detach", () => {
+  it("keeps fill subscription alive until dispose", async () => {
+    const venue = new FakeVenue();
+    const executor: QuoteExecutor = {
+      placeOrders: async () => [],
+      cancelOrders: async () => {},
+    };
+    const events: BotEvent[] = [];
+    const engine = new BotEngine({
+      venue,
+      executor,
+      market: MARKET,
+      emit: (e) => events.push(e),
+    });
+    await engine.start({ ...CONFIG, dryRunCycles: 100 });
+    await engine.stop("test"); // feeds stay
+    // Flatten-style fill after stop should still update metrics
+    venue.pushFill({
+      fillId: "f1",
+      orderId: "o1",
+      market: "BTC-USD.P",
+      side: "buy",
+      price: "100",
+      size: "1",
+      fee: "0.01",
+      isMaker: false,
+      timestamp: Date.now(),
+    });
+    const snap = engine.getMetricsSnapshot();
+    expect(snap.volume).toBeCloseTo(100, 4);
+    engine.dispose();
+    venue.pushFill({
+      fillId: "f2",
+      orderId: "o2",
+      market: "BTC-USD.P",
+      side: "sell",
+      price: "100",
+      size: "1",
+      fee: "0.01",
+      isMaker: false,
+      timestamp: Date.now(),
+    });
+    expect(engine.getMetricsSnapshot().volume).toBeCloseTo(100, 4);
+  });
+});
