@@ -30,6 +30,20 @@ export const BotConfigSchema = z.object({
   fundingCircuitBreaker: z.boolean().optional(),
   dryRunCycles: z.number().int().min(0).optional(),
   durationHours: z.number().positive().optional(),
+  /**
+   * AS/Guéant absolute risk aversion γ. Default ~0.01 (Guéant 2013 example scale).
+   * See docs/as-gueant.md — not fitted; A,κ come from fill intensity when available.
+   */
+  asGamma: z.number().positive().optional(),
+  /**
+   * AS reservation horizon in seconds (capped by core DEFAULT_AS_HORIZON_SEC).
+   */
+  asHorizonSec: z.number().positive().optional(),
+  /**
+   * Use AS reservation + Guéant offsets when σ / (A,k) available. Default true.
+   * Cold start without σ still uses INVENTORY_SKEW_TICKS fallback.
+   */
+  useAsGueant: z.boolean().optional(),
 });
 export type BotConfig = z.infer<typeof BotConfigSchema>;
 

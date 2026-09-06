@@ -14,6 +14,13 @@ import {
 import type { InventoryState } from "./inventory.ts";
 import { inventorySkew } from "./inventory.ts";
 import type { DesiredQuote } from "./reconcile.ts";
+import {
+  asReservation,
+  gueantAsymptoticOffsets,
+  resolveAsTauSec,
+  DEFAULT_AS_GAMMA,
+  DEFAULT_AS_HORIZON_SEC,
+} from "./asGueant.ts";
 
 /**
  * The quoter: given a reference price and the run's config, produce the ladder
@@ -22,10 +29,12 @@ import type { DesiredQuote } from "./reconcile.ts";
  * live inventory, and always priced strictly inside a passive band so postOnly
  * never crosses.
  *
- * Inventory-smart (Avellaneda–Stoikov / Guéant reservation):
- *  - reservation = mid − dev × skewTicks × tick (long → reservation below mid)
- *  - FULL LADDER shifts symmetrically around reservation (not size-only):
- *      when long, entire ask ladder moves toward/through mid; bids retreat equally
+ * Inventory-smart (Avellaneda–Stoikov / Guéant — see asGueant.ts + docs/as-gueant.md):
+ *  - When σ available: AS reservation r = s − q·γ·σ²·τ (q = net base size).
+ *  - Cold start (no σ): fallback reservation = mid − dev × skewTicks × tick.
+ *  - When A,k fitted: Guéant asymptotic δ^b(q), δ^a(q) set innermost offsets;
+ *    deeper levels ladder with stepTicks. Until then: resolveLevelTickOffsets.
+ *  - FULL LADDER shifts around reservation (not size-only).
  *  - urgency tiers let the *exit* side join / improve touch (still postOnly);
  *    the *entry* (adding) side stays behind-touch and widens under stress
  *
@@ -53,6 +62,21 @@ export interface QuoteInput {
    * lifted — short adverse-selection pause. Does not tighten the exit side.
    */
   entryWidenTicks?: number;
+  /**
+   * Absolute mid vol σ in price/√second from MidVolEstimator.
+   * When set, AS reservation replaces the tick-ladder skew heuristic.
+   */
+  sigma?: number;
+  /** Absolute risk aversion γ (BotConfig.asGamma). */
+  asGamma?: number;
+  /** Horizon τ in seconds before cap (BotConfig.asHorizonSec). */
+  asHorizonSec?: number;
+  /** Fitted intensity A (fills); with kappa enables Guéant half-spreads. */
+  intensityA?: number;
+  /** Fitted intensity decay κ (k) in 1/price. */
+  intensityKappa?: number;
+  /** Master switch; default true when omitted. */
+  useAsGueant?: boolean;
 }
 
 /** Extra ticks of edge on top of maker fee when fees are material. */
@@ -104,8 +128,9 @@ export function resolveLevelTickOffsets(
 }
 
 /**
- * Reservation price: mid shifted by inventory deviation.
+ * Cold-start / fallback reservation: mid shifted by inventory deviation.
  * Long (dev>0) → reservation below mid → bids farther, asks closer.
+ * Prefer {@link asReservation} when σ is available (AS 2008).
  */
 export function reservationPrice(
   mid: number,
@@ -127,6 +152,12 @@ export function computeQuotes(input: QuoteInput): DesiredQuote[] {
     bestBid,
     bestAsk,
     entryWidenTicks = 0,
+    sigma,
+    asGamma,
+    asHorizonSec,
+    intensityA,
+    intensityKappa,
+    useAsGueant = true,
   } = input;
   if (!(reference > 0) || !(deployedNotional > 0)) return [];
 
@@ -139,8 +170,64 @@ export function computeQuotes(input: QuoteInput): DesiredQuote[] {
     inventory,
   );
 
-  const tickOffsets = resolveLevelTickOffsets(mode, market, reference);
-  const reservation = reservationPrice(reference, inventory.dev, tick);
+  const gamma = asGamma !== undefined && asGamma > 0 ? asGamma : DEFAULT_AS_GAMMA;
+  const useAs = useAsGueant !== false;
+  const sigmaReady =
+    useAs && sigma !== undefined && Number.isFinite(sigma) && sigma >= 0;
+
+  // AS reservation when σ available; else tick-skew fallback (cold start).
+  let reservation: number;
+  if (sigmaReady) {
+    const tau = resolveAsTauSec(asHorizonSec, DEFAULT_AS_HORIZON_SEC);
+    reservation = asReservation({
+      mid: reference,
+      q: inventory.netSize, // base units — see docs/as-gueant.md
+      gamma,
+      sigma: sigma!,
+      tauSec: tau,
+    });
+  } else {
+    reservation = reservationPrice(reference, inventory.dev, tick);
+  }
+
+  // Guéant asymptotic innermost offsets when A,k fitted; else tick ladder.
+  const gueantReady =
+    sigmaReady &&
+    intensityA !== undefined &&
+    intensityKappa !== undefined &&
+    intensityA > 0 &&
+    intensityKappa > 0;
+
+  let tickOffsets: number[];
+  let gueantBidTicks: number[] | undefined;
+  let gueantAskTicks: number[] | undefined;
+  if (gueantReady) {
+    const { deltaBid, deltaAsk } = gueantAsymptoticOffsets(
+      inventory.netSize,
+      gamma,
+      intensityKappa!,
+      intensityA!,
+      sigma!,
+    );
+    const step = Math.max(1, mode.stepTicks);
+    const levels = Math.max(1, mode.levels);
+    // Price offsets → ticks; floor at 1 tick (postOnly band). Asymmetric inners.
+    const bidInnerTicks = Math.max(1, Math.round(deltaBid / tick));
+    const askInnerTicks = Math.max(1, Math.round(deltaAsk / tick));
+    tickOffsets = [];
+    gueantBidTicks = [];
+    gueantAskTicks = [];
+    for (let i = 0; i < levels; i++) {
+      tickOffsets.push(Math.max(bidInnerTicks, askInnerTicks) + i * step);
+      gueantBidTicks.push(bidInnerTicks + i * step);
+      gueantAskTicks.push(askInnerTicks + i * step);
+    }
+  } else {
+    tickOffsets = resolveLevelTickOffsets(mode, market, reference);
+    gueantBidTicks = undefined;
+    gueantAskTicks = undefined;
+  }
+
   const urgency = inventory.urgency;
   const exitSide = inventory.exitSide;
   const entrySide = inventory.entrySide;
@@ -157,11 +244,13 @@ export function computeQuotes(input: QuoteInput): DesiredQuote[] {
   // Long (reservation < mid): every ask level closer to mid, every bid farther.
   for (let i = 0; i < tickOffsets.length; i++) {
     const baseOff = tickOffsets[i]!;
+    const bidBase = gueantBidTicks !== undefined ? gueantBidTicks[i]! : baseOff;
+    const askBase = gueantAskTicks !== undefined ? gueantAskTicks[i]! : baseOff;
 
     if (inventory.suppress !== "buy") {
       const isExit = exitSide === "buy";
       const isEntry = entrySide === "buy";
-      let bidOff = baseOff;
+      let bidOff = bidBase;
       if (isEntry) bidOff += entryExtraTicks;
 
       let price: number;
@@ -187,7 +276,7 @@ export function computeQuotes(input: QuoteInput): DesiredQuote[] {
     if (inventory.suppress !== "sell") {
       const isExit = exitSide === "sell";
       const isEntry = entrySide === "sell";
-      let askOff = baseOff;
+      let askOff = askBase;
       if (isEntry) askOff += entryExtraTicks;
 
       let price: number;

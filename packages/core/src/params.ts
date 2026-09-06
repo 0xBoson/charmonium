@@ -124,10 +124,24 @@ export const FEE_NEAR_ZERO_BPS = 0.05;
 export const IMBALANCE_WARN_PCT = 15;
 
 /**
- * Reservation-price skew: at |dev|=1, reservation shifts by this many ticks
- * away from mid (Guéant-style). Long → reservation below mid.
+ * Cold-start reservation-price skew (ticks at |dev|=1) when σ is not yet
+ * estimated. Long → reservation below mid. Once MidVolEstimator is ready,
+ * AS reservation (asGueant.ts) replaces this heuristic.
  */
 export const INVENTORY_SKEW_TICKS = 5;
+
+/**
+ * Default AS absolute risk aversion γ — Guéant (2013) arXiv:1105.3115 example
+ * scale (γ ≈ 0.01). Override via BotConfig.asGamma. Not fitted from data.
+ */
+export const DEFAULT_AS_GAMMA = 0.01;
+
+/**
+ * Default / cap for AS finite horizon τ in seconds. Continuous MM prefers
+ * Guéant asymptotic for spreads; AS reservation uses τ = min(configured, cap)
+ * so finite-T does not blow up.
+ */
+export const DEFAULT_AS_HORIZON_SEC = 120;
 
 /** |dev| thresholds for exit-side urgency tiers. */
 export const URGENCY_JOIN_DEV = 0.25;

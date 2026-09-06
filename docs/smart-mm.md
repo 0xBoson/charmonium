@@ -7,13 +7,18 @@ selection, not inventory bleed from sitting one-sided.
 
 ## Reservation skew
 
+**v1.1+ (preferred):** when mid-vol sigma is ready,
+`r = mid − q·γ·σ²·τ` with `q = netSize` (AS 2008). See `docs/as-gueant.md`.
+
+**Cold start / fallback** (no sigma yet):
+
 ```
 dev = clamp((netNotional − targetNotional) / capNotional, −1, 1)
 reservation = mid − dev × skewTicks × tick   # skewTicks = 5
 ```
 
-When **long** (`dev > 0`), reservation sits below mid → bids retreat, asks
-tighten. Quotes are still post-only clamped.
+When **long**, reservation sits below mid → bids retreat, asks tighten.
+Quotes are still post-only clamped. Entry stays behind-touch; exit may join/improve.
 
 ## Urgency tiers (`|dev|`)
 
@@ -59,5 +64,8 @@ urgency jumps to `force_flatten`.
 ## See also
 
 `docs/cpm-playbook.md` — what drives all-in CPM on fee≈0 venues and the levers above.
+
+For formula-faithful AS (2008) + Guéant (2013 arXiv:1105.3115) reservation/offsets,
+calibration honesty (sigma measured; A,k not invented), and units, see **`docs/as-gueant.md`**.
 
 Restart the bot after upgrading so live quotes pick up the new logic.

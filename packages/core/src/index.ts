@@ -7,6 +7,8 @@ export {
   FEE_NEAR_ZERO_BPS,
   IMBALANCE_WARN_PCT,
   INVENTORY_SKEW_TICKS,
+  DEFAULT_AS_GAMMA,
+  DEFAULT_AS_HORIZON_SEC,
   URGENCY_JOIN_DEV,
   URGENCY_IMPROVE_DEV,
   INVENTORY_BLEED_FRACTION,
@@ -49,6 +51,21 @@ export {
   type QuoteInput,
 } from "./quoter.ts";
 export { evaluateRisk, drawdown, type RiskState, type RiskVerdict } from "./risk.ts";
+export {
+  asReservation,
+  asOptimalHalfSpread,
+  gueantAsymptoticOffsets,
+  resolveAsTauSec,
+  MidVolEstimator,
+  FillIntensityBuffer,
+  fitIntensityParams,
+  INTENSITY_MIN_SAMPLES,
+  MID_VOL_MIN_SAMPLES,
+  type AsReservationInput,
+  type GueantOffsets,
+  type FillIntensitySample,
+  type FittedIntensity,
+} from "./asGueant.ts";
 export {
   BotEngine,
   formatByIncrement,

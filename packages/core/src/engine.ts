@@ -28,6 +28,7 @@ import { inventoryState } from "./inventory.ts";
 import { reconcile, type RestingQuote } from "./reconcile.ts";
 import { evaluateRisk } from "./risk.ts";
 import { computeCpmMetrics, roundCpm } from "./cpm.ts";
+import { MidVolEstimator, FillIntensityBuffer } from "./asGueant.ts";
 
 /**
  * The narrow write port the engine needs. In production this is the server's
@@ -108,6 +109,11 @@ export class BotEngine {
   private readonly pendingMarkouts: PendingMarkout[] = [];
   /** Previous reference for drift detection. */
   private lastReference: number | undefined;
+
+  /** Rolling mid vol for AS reservation (price / √second). */
+  private readonly midVol = new MidVolEstimator();
+  /** Fill distances from mid for online A,κ intensity fit. */
+  private readonly fillIntensity = new FillIntensityBuffer();
 
   constructor(private readonly deps: BotEngineDeps) {
     this.now = deps.now ?? Date.now;
@@ -236,6 +242,9 @@ export class BotEngine {
       }
       this.lastReference = reference;
 
+      // Feed mid into rolling vol estimator (AS σ).
+      this.midVol.push(reference, this.now());
+
       this.processMarkouts(reference, tickSize);
 
       const deployedNotional = cfg.capital * cfg.leverage;
@@ -297,6 +306,10 @@ export class BotEngine {
       }
 
       const { bestBid, bestAsk } = topOfBook(book);
+      const useAsGueant = cfg.useAsGueant !== false;
+      const sigma = useAsGueant && this.midVol.ready ? this.midVol.sigma() : undefined;
+      const fitted =
+        useAsGueant && sigma !== undefined ? this.fillIntensity.fit() : undefined;
       const desired = computeQuotes({
         reference,
         market: this.deps.market,
@@ -308,6 +321,12 @@ export class BotEngine {
         bestBid,
         bestAsk,
         entryWidenTicks,
+        sigma,
+        asGamma: cfg.asGamma,
+        asHorizonSec: cfg.asHorizonSec,
+        intensityA: fitted?.A,
+        intensityKappa: fitted?.kappa,
+        useAsGueant,
       });
 
       // Consume adverse / markout cycles per successful tick.
@@ -502,16 +521,21 @@ export class BotEngine {
     const added =
       Math.abs(this.posSize) > Math.abs(prevSize) + 1e-12 ||
       (prevSize === 0 && this.posSize !== 0);
+    const midAtFill =
+      this.lastBook !== undefined
+        ? referencePrice(
+            this.lastBook,
+            this.config?.referenceMode ?? "microprice",
+          ) ?? price
+        : price;
+    // Intensity sample for every fill: δ = |fill − mid| → online A,κ (λ = A e^{-kδ}).
+    if (midAtFill > 0) {
+      this.fillIntensity.push(Math.abs(price - midAtFill), this.now());
+    }
+
     if (added) {
       this.adverseCyclesLeft = ADVERSE_ENTRY_PAUSE_CYCLES;
       // Schedule markout check ~1–3s later.
-      const midAtFill =
-        this.lastBook !== undefined
-          ? referencePrice(
-              this.lastBook,
-              this.config?.referenceMode ?? "microprice",
-            ) ?? price
-          : price;
       this.pendingMarkouts.push({
         side: f.side,
         midAtFill,
@@ -588,6 +612,8 @@ export class BotEngine {
     this.pendingMarkouts.length = 0;
     this.lastReference = undefined;
     this.maxInventoryPct = 0;
+    this.midVol.reset();
+    this.fillIntensity.reset();
     if (this.fillRetickTimer) {
       clearTimeout(this.fillRetickTimer);
       this.fillRetickTimer = undefined;
