@@ -9,7 +9,12 @@ import {
   URGENCY_IMPROVE_DEV,
   INVENTORY_BLEED_FRACTION,
   INVENTORY_CAP_FRACTION_FEE_FREE,
+  SOFT_UNSTICK_ADVERSE_BPS,
+  SOFT_UNSTICK_IMPROVE_BPS,
+  SOFT_UNSTICK_MIN_DEV,
+  SOFT_UNSTICK_PAUSE_ENTRY_DEV,
 } from "../src/params.ts";
+import { adverseInventoryBps } from "../src/inventory.ts";
 
 const deployed = 10_000;
 const mark = 100;
@@ -192,6 +197,86 @@ describe("clampEntryExposure (Guéant Q)", () => {
     const out = clampEntryExposure(quotes, { ...inv, suppress: undefined }, {});
     expect(out.filter((q) => q.side === "buy")).toHaveLength(0);
     expect(out.filter((q) => q.side === "sell")).toHaveLength(1);
+  });
+});
+
+
+
+describe("soft unstick / TreadFi Grid Reset analogue (v1.2.0)", () => {
+  it("adverseInventoryBps: long hurt when mid falls; short when mid rises", () => {
+    expect(adverseInventoryBps(1, 100, 99)).toBeCloseTo(100, 6); // 100 bps
+    expect(adverseInventoryBps(1, 100, 101)).toBe(0);
+    expect(adverseInventoryBps(-1, 100, 101)).toBeCloseTo(100, 6);
+    expect(adverseInventoryBps(-1, 100, 99)).toBe(0);
+    expect(adverseInventoryBps(0, 100, 90)).toBe(0);
+    expect(adverseInventoryBps(1, undefined, 90)).toBe(0);
+  });
+
+  it("mild |dev| + adverse mid ≥ threshold → join soft-unstick (exit escalates)", () => {
+    const capSize = (deployed * INVENTORY_CAP_FRACTION) / mark;
+    // |dev|=0.10 < join 0.25; without soft-unstick would stay mild
+    const size = capSize * 0.1;
+    expect(size / capSize).toBeGreaterThanOrEqual(SOFT_UNSTICK_MIN_DEV);
+    const avgEntry = mark; // entry at 100
+    // 12 bps adverse on long: mid = 100 * (1 - 0.0012) = 99.88
+    const mid = mark * (1 - (SOFT_UNSTICK_ADVERSE_BPS + 2) / 10_000);
+    const s = inventoryState(size, mid, deployed, BIAS_PARAMS.neutral, INVENTORY_CAP_FRACTION, {
+      avgEntry,
+    });
+    expect(s.adverseBps).toBeGreaterThanOrEqual(SOFT_UNSTICK_ADVERSE_BPS);
+    expect(s.softUnstick).toBe(true);
+    expect(s.urgency).toBe("join");
+    expect(s.exitSide).toBe("sell");
+    expect(s.reduceOnlyExit).toBe(true);
+    // |dev|~0.1 < pause threshold → entry still allowed
+    expect(s.suppress).toBeUndefined();
+  });
+
+  it("deeper adverse → improve soft-unstick (−1 tick exit path)", () => {
+    const capSize = (deployed * INVENTORY_CAP_FRACTION) / mark;
+    const size = capSize * 0.12;
+    const avgEntry = mark;
+    const mid = mark * (1 - (SOFT_UNSTICK_IMPROVE_BPS + 1) / 10_000);
+    const s = inventoryState(size, mid, deployed, BIAS_PARAMS.neutral, INVENTORY_CAP_FRACTION, {
+      avgEntry,
+    });
+    expect(s.softUnstick).toBe(true);
+    expect(s.urgency).toBe("improve");
+    expect(s.suppress).toBe("buy"); // improve suppresses entry
+  });
+
+  it("no soft-unstick when mid favorable even with material inventory", () => {
+    const capSize = (deployed * INVENTORY_CAP_FRACTION) / mark;
+    const size = capSize * 0.15;
+    const s = inventoryState(size, mark * 1.01, deployed, BIAS_PARAMS.neutral, INVENTORY_CAP_FRACTION, {
+      avgEntry: mark,
+    });
+    expect(s.adverseBps).toBe(0);
+    expect(s.softUnstick).toBe(false);
+    expect(s.urgency).toBe("mild");
+  });
+
+  it("soft-unstick + high |dev| pauses entry (TreadFi pause-on-exposure)", () => {
+    const capSize = (deployed * INVENTORY_CAP_FRACTION) / mark;
+    const size = capSize * Math.max(SOFT_UNSTICK_PAUSE_ENTRY_DEV, 0.36);
+    // Keep |dev| in join band via soft-unstick (not improve-from-dev alone):
+    // |dev|=0.36 is join (<0.50); adverse triggers soft-unstick join + pause
+    const avgEntry = mark;
+    const mid = mark * (1 - (SOFT_UNSTICK_ADVERSE_BPS + 2) / 10_000);
+    const s = inventoryState(size, mid, deployed, BIAS_PARAMS.neutral, INVENTORY_CAP_FRACTION, {
+      avgEntry,
+    });
+    expect(s.softUnstick).toBe(true);
+    expect(Math.abs(s.dev)).toBeGreaterThanOrEqual(SOFT_UNSTICK_PAUSE_ENTRY_DEV);
+    expect(s.suppress).toBe("buy");
+    expect(s.exitSide).toBe("sell");
+  });
+
+  it("exports researched default thresholds", () => {
+    expect(SOFT_UNSTICK_ADVERSE_BPS).toBe(10);
+    expect(SOFT_UNSTICK_IMPROVE_BPS).toBe(20);
+    expect(SOFT_UNSTICK_MIN_DEV).toBe(0.08);
+    expect(SOFT_UNSTICK_PAUSE_ENTRY_DEV).toBe(0.35);
   });
 });
 

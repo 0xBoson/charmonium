@@ -7,6 +7,10 @@ import {
   URGENCY_IMPROVE_DEV,
   URGENCY_JOIN_DEV,
   SOFT_STOP_DRAWDOWN_FRACTION,
+  SOFT_UNSTICK_ADVERSE_BPS,
+  SOFT_UNSTICK_MIN_DEV,
+  SOFT_UNSTICK_IMPROVE_BPS,
+  SOFT_UNSTICK_PAUSE_ENTRY_DEV,
   EXPOSURE_CAP_BUFFER,
   type BiasParams,
 } from "./params.ts";
@@ -63,6 +67,14 @@ export interface InventoryState {
   suppress?: OrderSide;
   /** Exit quotes should be reduce-only (urgent flatten). */
   reduceOnlyExit: boolean;
+  /**
+   * TreadFi-style soft unstick active: mid moved against avg entry enough to
+   * reprice the exit at mid (join) / mid±1tick (improve). See params
+   * SOFT_UNSTICK_*.
+   */
+  softUnstick: boolean;
+  /** Adverse mid vs avg entry in bps (0 if unknown / flat). */
+  adverseBps: number;
 }
 
 export interface InventoryOpts {
@@ -82,6 +94,11 @@ export interface InventoryOpts {
    * Soft-stop pacing disabled (v1.1.2); SOFT_STOP_DRAWDOWN_FRACTION is Infinity.
    */
   stopLossDollars?: number;
+  /**
+   * Average entry / exposure price (engine posEntry). Used for TreadFi-style
+   * soft unstick: mid drift against this price escalates exit intensity.
+   */
+  avgEntry?: number;
 }
 
 export function inventoryState(
@@ -149,6 +166,23 @@ export function inventoryState(
     }
   }
 
+  // --- Soft unstick / TreadFi Grid Reset analogue (v1.2.0) ---
+  // When mid drifts against avg entry by ≥ threshold, escalate exit even if
+  // |dev| alone is mild. Do NOT permanently one-side for soft-stop budget.
+  const adverseBps = adverseInventoryBps(netSize, opts.avgEntry, mark);
+  let softUnstick = false;
+  if (absDev >= SOFT_UNSTICK_MIN_DEV && adverseBps >= SOFT_UNSTICK_ADVERSE_BPS) {
+    softUnstick = true;
+    if (urgency === "mild") urgency = "join";
+    if (
+      adverseBps >= SOFT_UNSTICK_IMPROVE_BPS &&
+      urgency !== "force_flatten" &&
+      (urgency === "mild" || urgency === "join")
+    ) {
+      urgency = "improve";
+    }
+  }
+
   // Hard-cap suppress: entry side only. Never suppress the flatten side.
   let suppress: OrderSide | undefined;
   if (netNotional >= capNotional) suppress = "buy";
@@ -160,6 +194,17 @@ export function inventoryState(
     !suppress &&
     entrySide &&
     (urgency === "improve" || urgency === "force_flatten")
+  ) {
+    suppress = entrySide;
+  }
+
+  // Soft-unstick pause-on-exposure: briefly suppress entry while exit works
+  // when |dev| is elevated; resume when |dev| drops (not permanent soft-stop).
+  if (
+    !suppress &&
+    softUnstick &&
+    entrySide &&
+    absDev >= SOFT_UNSTICK_PAUSE_ENTRY_DEV
   ) {
     suppress = entrySide;
   }
@@ -176,7 +221,7 @@ export function inventoryState(
   }
 
   const reduceOnlyExit =
-    urgency === "improve" || urgency === "force_flatten";
+    softUnstick || urgency === "improve" || urgency === "force_flatten";
 
   return {
     netSize,
@@ -190,7 +235,32 @@ export function inventoryState(
     entrySide,
     suppress,
     reduceOnlyExit,
+    softUnstick,
+    adverseBps,
   };
+}
+
+/**
+ * Adverse mid move vs avg entry in bps.
+ * Long: mid below entry; short: mid above entry. Flat / unknown → 0.
+ */
+export function adverseInventoryBps(
+  netSize: number,
+  avgEntry: number | undefined,
+  mark: number,
+): number {
+  if (
+    avgEntry === undefined ||
+    !(avgEntry > 0) ||
+    !(mark > 0) ||
+    Math.abs(netSize) < 1e-12
+  ) {
+    return 0;
+  }
+  if (netSize > 0) {
+    return Math.max(0, ((avgEntry - mark) / avgEntry) * 10_000);
+  }
+  return Math.max(0, ((mark - avgEntry) / avgEntry) * 10_000);
 }
 
 /**

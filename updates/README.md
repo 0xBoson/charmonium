@@ -20,6 +20,7 @@ Every release that changes behavior **must**:
 
 | Version | Summary |
 |---------|---------|
+| [1.2.0](./1.2.0.md) | TreadFi-style soft unstick / pair completion (Phase B) |
 | [1.1.7](./1.1.7.md) | Fix label/value text collision (leading-none) |
 | [1.1.6](./1.1.6.md) | Desk spacing: order book / metrics / inventory |
 | [1.1.5](./1.1.5.md) | Desk: drop Fee/Est/Δ beside All-in CPM |
@@ -34,5 +35,5 @@ Every release that changes behavior **must**:
 | File | What |
 |------|------|
 | [ANALYSIS-cpm-strategy.md](./ANALYSIS-cpm-strategy.md) | Deep dive: CPM identity, 1.1.1 failure, Arbital/TreadFi/Hummingbot/literature |
-| [PLAN-next-cpm.md](./PLAN-next-cpm.md) | Phase A shipped as 1.1.2; Phase B+ still proposed |
+| [PLAN-next-cpm.md](./PLAN-next-cpm.md) | Phase A = 1.1.2; Phase B soft unstick shipped as 1.2.0 |
 

@@ -164,6 +164,40 @@ export const INVENTORY_BLEED_FRACTION = 0.015;
 export const SOFT_STOP_DRAWDOWN_FRACTION = Number.POSITIVE_INFINITY;
 
 /**
+ * Soft unstick / TreadFi Grid Reset analogue
+ * (docs.tread.fi …/grid-mode Soft Reset / Grid Reset Threshold).
+ *
+ * When |inventory| is material and mid has drifted *against* avg entry by this
+ * many bps, escalate the exit leg to join mid (postOnly) even if |dev| alone
+ * is still "mild". Lower = more conservative (unstick sooner). Researched
+ * default in the 8–15 bps band; TreadFi Grid Reset options include 5 / 12.5 /
+ * 25 bps (0.05% / 0.125% / 0.25%). Prefer bps over ticks: on BTC $0.1 tick
+ * at ~$80k, 10 bps ≫ a few ticks.
+ */
+export const SOFT_UNSTICK_ADVERSE_BPS = 10;
+
+/**
+ * Min |dev| (fraction of Q) before soft-unstick may fire — ignore dust.
+ */
+export const SOFT_UNSTICK_MIN_DEV = 0.08;
+
+/**
+ * Deeper adverse mid move (bps) → escalate soft-unstick from join → improve
+ * (−1 tick concession on exit only, still postOnly). Mirrors TreadFi −1 bp /
+ * Aggressive exit idea for stuck inventory without crossing into taker
+ * (force_flatten remains the only IOC path).
+ */
+export const SOFT_UNSTICK_IMPROVE_BPS = 20;
+
+/**
+ * When soft-unstick is active and |dev| ≥ this, briefly pause entry (suppress
+ * add side) while exit works — TreadFi pause-on-exposure. Resume two-sided
+ * when |dev| drops. NOT permanent soft-stop pacing (SOFT_STOP_DRAWDOWN_FRACTION
+ * stays Infinity).
+ */
+export const SOFT_UNSTICK_PAUSE_ENTRY_DEV = 0.35;
+
+/**
  * Headroom under Guéant Q when clamping entry exposure
  * (position + entry notionals ≤ cap × (1 − buffer)).
  */

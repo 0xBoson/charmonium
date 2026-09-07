@@ -1,7 +1,7 @@
 # Next plan — get all-in CPM under ~$100
 
 **Date:** 2026-09-06 19:43 PKT  
-**Status:** Phase A shipped as **1.1.2** (2026-09-06). Phase B+ still plan-only.
+**Status:** Phase A shipped as **1.1.2** (2026-09-06). Phase B shipped as **1.2.0** (2026-09-07). Phase C+ still plan-only.
 
 ## Principle
 
@@ -21,11 +21,13 @@ Ship a focused rollback of 1.1.1 strangling:
 
 **Success check:** maxInv can exceed 12% again, but session volume before ~$1 stop should move back toward ≥$10k on similar regimes (CPM ≤ ~100 if stop still binds).
 
-## Phase B — TreadFi-style soft unstick (after A is measured)
+## Phase B — TreadFi-style soft unstick — **SHIPPED as 1.2.0**
 
 1. **Grid-reset analogue:** when |dev| high and mid drifts against entry, reprice **exit** more aggressively (join/improve) while **keeping** a reduced but non-zero entry only if under Q — prioritize completing the pair.
 2. Optional **−1 tick / −1 bp concession on exit only** when stalled (document as Tread −1 bp idea), still postOnly where possible.
 3. **Pause both sides briefly** when exposure extreme, then resume two-sided — don’t permanently suppress entry for half the stop budget.
+
+**Shipped in 1.2.0:** `SOFT_UNSTICK_*` params, avg-entry adverse bps → exit at mid / mid±1tick (postOnly), pause entry at elevated |dev| while unstick active. See `updates/1.2.0.md`.
 
 ## Phase C — Instrumentation & regime (so we stop flying blind)
 

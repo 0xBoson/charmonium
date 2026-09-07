@@ -69,8 +69,9 @@ interface PendingMarkout {
  * Every refresh it reads the book, sizes a genuine two-sided ladder (quoter),
  * steers inventory toward the bias target (reservation skew + urgency), checks
  * the risk gate, and reconciles desired vs resting quotes into the minimal set
- * of cancels + places (preserving queue position). Fills trigger a debounced
- * retick so skew updates immediately instead of waiting for the next refresh.
+ * of cancels + places (preserving queue position). Soft unstick (v1.2.0) uses
+ * avg entry vs mid to reprice the exit at mid before hard stop. Fills trigger a
+ * debounced retick so skew updates immediately instead of waiting for refresh.
  *
  * Stop-loss / budget halt fires on every fill and every book mark update — not
  * only on the refresh timer — then cancels quotes immediately (session flattens).
@@ -309,6 +310,8 @@ export class BotEngine {
           capital: cfg.capital,
           drawdown: dd,
           stopLossDollars,
+          // Exposure reference for TreadFi-style soft unstick (avg entry).
+          avgEntry: this.posSize !== 0 ? this.posEntry : undefined,
         },
       );
       if (inv.imbalancePct > this.maxInventoryPct) {

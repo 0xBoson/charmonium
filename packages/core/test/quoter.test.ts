@@ -469,3 +469,84 @@ describe("exposure-aware entry (v1.1.1)", () => {
     expect(inv.netNotional + entryNotional).toBeLessThanOrEqual(inv.capNotional + 1e-6);
   });
 });
+
+
+describe("soft unstick exit pricing (v1.2.0)", () => {
+  const arcusBtc: Market = {
+    symbol: "BTC-USD",
+    baseIncrement: "0.0001",
+    quoteIncrement: "0.1",
+    maxLeverage: 40,
+    makerFeeBps: 0,
+    takerFeeBps: 2.25,
+  };
+  const tick = 0.1;
+  const deployedLocal = 100_000;
+
+  it("adverse mid → soft-unstick exit joins mid (postOnly), entry stays behind-touch", () => {
+    // Mild |dev| (~0.12) would NOT join via |dev| alone; adverse mid triggers soft-unstick.
+    const mid = 80_000;
+    const avgEntry = mid / (1 - 12 / 10_000); // ~12 bps above mid → long is underwater
+    const capFrac = 0.5;
+    const size = (0.12 * deployedLocal * capFrac) / mid;
+    const inv = inventoryState(size, mid, deployedLocal, BIAS_PARAMS.neutral, capFrac, {
+      avgEntry,
+    });
+    expect(inv.softUnstick).toBe(true);
+    expect(inv.urgency).toBe("join");
+    expect(inv.exitSide).toBe("sell");
+
+    const q = computeQuotes({
+      reference: mid,
+      market: arcusBtc,
+      mode: MODE_PARAMS.normal,
+      bias: BIAS_PARAMS.neutral,
+      deployedNotional: deployedLocal,
+      inventory: inv,
+      referenceMode: "mid",
+      bestBid: mid - tick,
+      bestAsk: mid + tick,
+    });
+    const asks = q.filter((x) => x.side === "sell").map((x) => x.price);
+    const bids = q.filter((x) => x.side === "buy").map((x) => x.price);
+    expect(asks.length).toBeGreaterThan(0);
+    expect(bids.length).toBeGreaterThan(0); // entry still present at mild |dev|
+    const topAsk = Math.min(...asks);
+    // Soft unstick join → price at mid (not bestAsk)
+    expect(topAsk).toBeCloseTo(mid, 10);
+    expect(topAsk).toBeGreaterThan(mid - tick); // postOnly vs bestBid
+    // Entry (bid) stays behind-touch
+    expect(Math.max(...bids)).toBeLessThan(mid);
+  });
+
+  it("deeper adverse soft-unstick improve may post exit at mid−1tick still postOnly", () => {
+    const mid = 80_000;
+    const avgEntry = mid / (1 - 22 / 10_000);
+    const capFrac = 0.5;
+    const size = (0.12 * deployedLocal * capFrac) / mid;
+    const inv = inventoryState(size, mid, deployedLocal, BIAS_PARAMS.neutral, capFrac, {
+      avgEntry,
+    });
+    expect(inv.softUnstick).toBe(true);
+    expect(inv.urgency).toBe("improve");
+
+    const q = computeQuotes({
+      reference: mid,
+      market: arcusBtc,
+      mode: MODE_PARAMS.normal,
+      bias: BIAS_PARAMS.neutral,
+      deployedNotional: deployedLocal,
+      inventory: inv,
+      referenceMode: "mid",
+      bestBid: mid - 2 * tick,
+      bestAsk: mid + 2 * tick,
+    });
+    const asks = q.filter((x) => x.side === "sell");
+    expect(asks.length).toBeGreaterThan(0);
+    const topAsk = Math.min(...asks.map((x) => x.price));
+    // improve: mid − 1 tick, still above bestBid
+    expect(topAsk).toBeCloseTo(mid - tick, 10);
+    expect(topAsk).toBeGreaterThan(mid - 2 * tick);
+    expect(q.some((x) => x.side === "buy")).toBe(false); // entry suppressed at improve
+  });
+});

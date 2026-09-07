@@ -37,6 +37,8 @@ import {
  *  - FULL LADDER shifts around reservation (not size-only).
  *  - urgency tiers let the *exit* side join / improve touch (still postOnly);
  *    the *entry* (adding) side stays behind-touch and widens under stress
+ *  - softUnstick (TreadFi Grid Reset): exit prices at mid / mid±1tick postOnly
+ *    when mid drifted against avg entry — pair completion before hard stop
  *
  * Spacing is fee/tick-aware:
  *  - makerFeeBps ≈ 0 (e.g. Arcus): innermost = mode.innerTicks from mid,
@@ -255,8 +257,10 @@ export function computeQuotes(input: QuoteInput): DesiredQuote[] {
 
       let price: number;
       if (isExit && exitUrgent && i === 0) {
-        // Innermost exit may join/improve touch; deeper levels keep reservation skew.
-        price = exitTouchPrice("buy", reference, tick, bestBid, bestAsk, urgency);
+        // Soft unstick → mid (join) / mid+1tick (improve); else join/improve touch.
+        price = inventory.softUnstick
+          ? exitSoftUnstickPrice("buy", reference, tick, bestBid, bestAsk, urgency)
+          : exitTouchPrice("buy", reference, tick, bestBid, bestAsk, urgency);
       } else {
         price = roundDown(reservation - bidOff * tick, tick);
       }
@@ -281,7 +285,9 @@ export function computeQuotes(input: QuoteInput): DesiredQuote[] {
 
       let price: number;
       if (isExit && exitUrgent && i === 0) {
-        price = exitTouchPrice("sell", reference, tick, bestBid, bestAsk, urgency);
+        price = inventory.softUnstick
+          ? exitSoftUnstickPrice("sell", reference, tick, bestBid, bestAsk, urgency)
+          : exitTouchPrice("sell", reference, tick, bestBid, bestAsk, urgency);
       } else {
         price = roundUp(reservation + askOff * tick, tick);
       }
@@ -299,6 +305,42 @@ export function computeQuotes(input: QuoteInput): DesiredQuote[] {
   }
   // Guéant Q: position + entry notionals must not exceed cap (shrink/skip entry only).
   return clampEntryExposure(quotes, inventory, { baseIncrement: baseInc });
+}
+
+/**
+ * TreadFi Grid Reset analogue: price the behind/exit leg at mid (join) or
+ * mid ± 1 tick (improve concession). Still postOnly — never crosses the
+ * opposite touch (force_flatten IOC remains the only taker path).
+ */
+function exitSoftUnstickPrice(
+  side: OrderSide,
+  reference: number,
+  tick: number,
+  bestBid: number | undefined,
+  bestAsk: number | undefined,
+  urgency: InventoryState["urgency"],
+): number {
+  const canImprove = urgency === "improve" || urgency === "force_flatten";
+
+  if (side === "sell") {
+    // Join mid; deeper adverse → try mid − 1 tick (still above bestBid).
+    let px = canImprove
+      ? roundDown(reference - tick, tick)
+      : roundUp(reference, tick);
+    if (bestBid !== undefined && Number.isFinite(bestBid)) {
+      px = Math.max(px, roundUp(bestBid + tick, tick));
+    }
+    return px;
+  }
+
+  // Buy exit (cover short): join mid; improve → mid + 1 tick (still below ask).
+  let px = canImprove
+    ? roundUp(reference + tick, tick)
+    : roundDown(reference, tick);
+  if (bestAsk !== undefined && Number.isFinite(bestAsk)) {
+    px = Math.min(px, roundDown(bestAsk - tick, tick));
+  }
+  return px;
 }
 
 /**
