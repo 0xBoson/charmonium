@@ -20,6 +20,7 @@ Every release that changes behavior **must**:
 
 | Version | Summary |
 |---------|---------|
+| [1.2.1](./1.2.1.md) | Dismiss sticky stop-loss / bot notice banner |
 | [1.2.0](./1.2.0.md) | TreadFi-style soft unstick / pair completion (Phase B) |
 | [1.1.7](./1.1.7.md) | Fix label/value text collision (leading-none) |
 | [1.1.6](./1.1.6.md) | Desk spacing: order book / metrics / inventory |

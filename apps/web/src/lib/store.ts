@@ -118,6 +118,7 @@ interface AppState {
   setStreamUp: (up: boolean) => void;
   /** Clear sticky LIVE when desk WS / API is unreachable while UI thought bot was running. */
   markConnectionLost: (message: string) => void;
+  clearBotNotice: () => void;
   setMarkets: (m: Market[]) => void;
   setAccount: (b: Balance | undefined, p: Position[]) => void;
   setOrders: (o: OpenOrder[]) => void;
@@ -170,6 +171,8 @@ export const useApp = create<AppState>((set) => ({
         botConfig: serverRunning
           ? (health.botConfig ?? s.botConfig)
           : undefined,
+        // Bot is live again — drop sticky stop/connection banners.
+        ...(botRunning ? { botNotice: undefined } : {}),
       };
     }),
   setStreamUp: (streamUp) =>
@@ -197,6 +200,7 @@ export const useApp = create<AppState>((set) => ({
         botNotice: { message, recoverable: true, ts: Date.now() },
       };
     }),
+  clearBotNotice: () => set({ botNotice: undefined }),
   setMarkets: (markets) =>
     set((s) => ({
       markets,

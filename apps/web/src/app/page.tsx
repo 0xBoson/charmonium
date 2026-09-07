@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLiveData } from "../lib/useLiveData";
 import { useApp } from "../lib/store";
 import { api } from "../lib/api";
@@ -18,13 +18,22 @@ export default function Page() {
   const [startError, setStartError] = useState<string | null>(null);
   const [tab, setTab] = useState<AppTab>("desk");
   const setHealth = useApp((s) => s.setHealth);
+  const clearBotNotice = useApp((s) => s.clearBotNotice);
 
   const refreshHealth = () => api.health().then(setHealth).catch(() => {});
   const connected = useApp((s) => s.health?.connected ?? false);
   const botRunning = useApp((s) => s.botRunning);
   const botNotice = useApp((s) => s.botNotice);
 
+  // Auto-dismiss recoverable stop/connection banners after 20s when idle.
+  useEffect(() => {
+    if (!botNotice || botRunning || !botNotice.recoverable) return;
+    const t = window.setTimeout(() => clearBotNotice(), 20_000);
+    return () => window.clearTimeout(t);
+  }, [botNotice, botRunning, clearBotNotice]);
+
   const start = async () => {
+    clearBotNotice();
     const s = useApp.getState();
     if (!s.market) return;
     setStartError(null);
@@ -66,13 +75,20 @@ export default function Page() {
       <main className="mx-auto max-w-[1400px] px-4 py-4">
         {!botRunning && botNotice && (
           <div
-            className={`mb-3 rounded border px-3 py-2 text-xs ${
+            className={`mb-3 flex items-start justify-between gap-3 rounded border px-3 py-2 text-xs ${
               botNotice.recoverable
                 ? "border-amber-500/40 bg-amber-500/10 text-amber-200"
                 : "border-rose/40 bg-rose/10 text-rose"
             }`}
           >
-            {botNotice.message}
+            <span className="min-w-0 flex-1">{botNotice.message}</span>
+            <button
+              type="button"
+              onClick={() => clearBotNotice()}
+              className="shrink-0 rounded border border-current/30 px-2 py-0.5 text-[10px] uppercase tracking-wide opacity-80 hover:opacity-100"
+            >
+              Dismiss
+            </button>
           </div>
         )}
         {tab === "history" ? (
