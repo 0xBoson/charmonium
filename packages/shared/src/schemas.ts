@@ -294,3 +294,103 @@ export const RunRecordSchema = z.object({
 });
 export type RunRecord = z.infer<typeof RunRecordSchema>;
 
+// ===== Pair Scout (selection / analytics; not MM quoting) =====
+
+export const ScoutComponentIdSchema = z.enum([
+  "volume",
+  "spread",
+  "depth",
+  "imbalance",
+  "volatility",
+  "tradeIntensity",
+  "funding",
+  "tradability",
+  "thinBookRisk",
+  "adverseJump",
+]);
+export type ScoutComponentId = z.infer<typeof ScoutComponentIdSchema>;
+
+export const ScoutScoreComponentSchema = z.object({
+  id: ScoutComponentIdSchema,
+  label: z.string(),
+  weight: z.number(),
+  /** 0–100 contribution before weight; null if unavailable. */
+  raw: z.number().nullable(),
+  /** Weighted points toward the 0–100 total (0 if unavailable / skipped). */
+  points: z.number(),
+  available: z.boolean(),
+  detail: z.string().optional(),
+});
+export type ScoutScoreComponent = z.infer<typeof ScoutScoreComponentSchema>;
+
+export const ScoutCandidateSchema = z.object({
+  market: z.string(),
+  displayName: z.string().optional(),
+  category: z.string().optional(),
+  rank: z.number().int().positive(),
+  score: z.number().min(0).max(100),
+  components: z.array(ScoutScoreComponentSchema),
+  /** Raw observed metrics for UI tooltips / debug. */
+  metrics: z.record(z.union([z.number(), z.string(), z.boolean(), z.null()])),
+  warnings: z.array(z.string()).default([]),
+});
+export type ScoutCandidate = z.infer<typeof ScoutCandidateSchema>;
+
+export const ScoutRunStatusSchema = z.enum([
+  "idle",
+  "running",
+  "done",
+  "error",
+]);
+export type ScoutRunStatus = z.infer<typeof ScoutRunStatusSchema>;
+
+export const ScoutProgressSchema = z.object({
+  status: ScoutRunStatusSchema,
+  runId: z.string().optional(),
+  phase: z.string().optional(),
+  scanned: z.number().int().nonnegative().optional(),
+  total: z.number().int().nonnegative().optional(),
+  message: z.string().optional(),
+  startedAt: z.number().optional(),
+  finishedAt: z.number().optional(),
+  error: z.string().optional(),
+});
+export type ScoutProgress = z.infer<typeof ScoutProgressSchema>;
+
+export const ScoutResultSchema = z.object({
+  runId: z.string(),
+  venue: z.string(),
+  startedAt: z.number(),
+  finishedAt: z.number(),
+  topN: z.number().int(),
+  candidates: z.array(ScoutCandidateSchema),
+  weightsNote: z.string(),
+  degraded: z.array(z.string()).default([]),
+});
+export type ScoutResult = z.infer<typeof ScoutResultSchema>;
+
+export const ScoutRunBodySchema = z.object({
+  topN: z.number().int().min(3).max(25).optional(),
+  /** Force refresh past TTL cache. */
+  force: z.boolean().optional(),
+});
+export type ScoutRunBody = z.infer<typeof ScoutRunBodySchema>;
+
+export const ScoutFeaturesSchema = z.object({
+  market: z.string(),
+  displayName: z.string().optional(),
+  category: z.string().optional(),
+  volume24hNotional: z.number().nullable(),
+  spreadBps: z.number().nullable(),
+  depthNearMidUsd: z.number().nullable(),
+  imbalance: z.number().nullable(),
+  volFraction: z.number().nullable(),
+  tradesPerMin: z.number().nullable(),
+  absFunding: z.number().nullable(),
+  minOrderNotional: z.number().nullable(),
+  tickFraction: z.number().nullable(),
+  adverseJumpFraction: z.number().nullable(),
+});
+export type ScoutFeatures = z.infer<typeof ScoutFeaturesSchema>;
+
+

@@ -8,6 +8,8 @@ import { EstimateInputSchema, OrderReqSchema, BotConfigSchema } from "@charmoniu
 import { EventHub } from "./hub.ts";
 import { VenueSession } from "./session.ts";
 import { deleteRun, getRun, listRuns } from "./runs.ts";
+import { ScoutService } from "./scout.ts";
+import { ScoutRunBodySchema } from "@charmonium/shared";
 
 export async function buildServer() {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info" } });
@@ -16,6 +18,7 @@ export async function buildServer() {
 
   const hub = new EventHub();
   const session = new VenueSession(hub);
+  const scout = new ScoutService(hub);
   await session.init().catch((e) => app.log.warn(`session init: ${e.message}`));
 
   // ---- health ----
@@ -213,6 +216,37 @@ export async function buildServer() {
     }
   });
 
+
+
+  // ---- Pair Scout (selection analytics; idle-friendly) ----
+  app.post("/api/scout/run", async (req, reply) => {
+    try {
+      const body = ScoutRunBodySchema.parse(req.body ?? {});
+      const result = await scout.run({
+        venueKind: session.kind,
+        network: session.env ?? null,
+        topN: body.topN,
+        force: body.force,
+      });
+      return { ok: true, result, progress: scout.getProgress() };
+    } catch (e) {
+      reply.code(409);
+      return { error: (e as Error).message, progress: scout.getProgress() };
+    }
+  });
+
+  app.get("/api/scout/progress", async () => ({
+    progress: scout.getProgress(),
+  }));
+
+  app.get("/api/scout/latest", async (_req, reply) => {
+    const latest = scout.getLatest();
+    if (!latest) {
+      reply.code(404);
+      return { error: "no scout result yet", progress: scout.getProgress() };
+    }
+    return { result: latest, progress: scout.getProgress() };
+  });
 
   // ---- session run history ----
   app.get("/api/runs", async () => {

@@ -7,6 +7,8 @@ import type {
   OrderReq,
   OrderAck,
   BotConfig,
+  ScoutResult,
+  ScoutProgress,
 } from "@charmonium/shared";
 
 /**
@@ -177,6 +179,25 @@ export const api = {
   deleteRun: (id: string) =>
     fetch(`/api/runs/${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) =>
       json<{ ok: boolean }>(r),
+    ),
+
+  scoutRun: (body?: { topN?: number; force?: boolean }) =>
+    fetch("/api/scout/run", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body ?? {}),
+    }).then((r) =>
+      json<{ ok: boolean; result: ScoutResult; progress: ScoutProgress }>(r),
+    ),
+
+  scoutProgress: () =>
+    fetch("/api/scout/progress").then((r) =>
+      json<{ progress: ScoutProgress }>(r),
+    ),
+
+  scoutLatest: () =>
+    fetch("/api/scout/latest").then((r) =>
+      json<{ result: ScoutResult; progress: ScoutProgress }>(r),
     ),
 };
 

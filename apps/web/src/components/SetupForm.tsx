@@ -7,12 +7,13 @@ import { useEstimate } from "../lib/useEstimate";
 import { fmtUsd, fmtCpm, fmtX, fmtPct } from "../lib/format";
 import { Segmented } from "./Segmented";
 import { MarketSelect } from "./MarketSelect";
+import { PairScoutPanel } from "./PairScoutPanel";
 import { clsx } from "./clsx";
 
 const STEPS = [
   { id: "venue", label: "Venue" },
   { id: "mode", label: "Mode" },
-  { id: "pair", label: "Pair" },
+  { id: "pair", label: "Scout" },
   { id: "capital", label: "Capital" },
   { id: "review", label: "Review" },
 ] as const;
@@ -217,28 +218,34 @@ export function SetupForm({ connected, onStart, onNeedKey, startError }: Props) 
         </div>
       )}
 
-      {/* STEP: Pair */}
+      {/* STEP: Pair Scout */}
       {step === "pair" && (
         <div>
-          <h1 className="mb-1 text-base font-semibold text-ink">Select pair</h1>
-          <p className="mb-3 text-2xs text-ink-dim">
-            Fees and max leverage come from live venue metadata.
-          </p>
-          <MarketSelect
-            markets={markets}
-            value={market}
-            onChange={(symbol) => select({ market: symbol })}
+          <PairScoutPanel
+            connected={connected}
+            selected={market}
+            onSelect={(symbol) => select({ market: symbol })}
           />
-          {!marketsLoaded && (
-            <p className="mt-2 text-2xs text-ink-faint">Loading markets…</p>
-          )}
-          {mkt && (
-            <div className="mt-3 grid grid-cols-3 gap-2 text-2xs">
-              <Stat label="Maker" value={`${mkt.makerFeeBps} bps`} />
-              <Stat label="Taker" value={`${mkt.takerFeeBps} bps`} />
-              <Stat label="Max lev" value={`${mkt.maxLeverage}×`} />
+          <div className="mt-4 border-t border-line pt-3">
+            <div className="mb-1.5 text-2xs font-semibold uppercase tracking-wider text-ink-faint">
+              Or pick manually
             </div>
-          )}
+            <MarketSelect
+              markets={markets}
+              value={market}
+              onChange={(symbol) => select({ market: symbol })}
+            />
+            {!marketsLoaded && (
+              <p className="mt-2 text-2xs text-ink-faint">Loading markets…</p>
+            )}
+            {mkt && (
+              <div className="mt-3 grid grid-cols-3 gap-2 text-2xs">
+                <Stat label="Maker" value={`${mkt.makerFeeBps} bps`} />
+                <Stat label="Taker" value={`${mkt.takerFeeBps} bps`} />
+                <Stat label="Max lev" value={`${mkt.maxLeverage}×`} />
+              </div>
+            )}
+          </div>
         </div>
       )}
 

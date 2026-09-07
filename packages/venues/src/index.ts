@@ -68,3 +68,14 @@ export {
   normalizeMarket as normalizeArcusMarket,
   feeBpsFromTiers,
 } from "./arcus/normalize.ts";
+
+export {
+  createPairScout,
+  ArcusPairScout,
+  PaperPairScout,
+  measureBookHealth,
+  type PairScout,
+  type PairScoutCollectOpts,
+  type PairScoutCollectResult,
+  type CreatePairScoutOpts,
+} from "./scout/index.ts";

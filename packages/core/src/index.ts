@@ -80,3 +80,15 @@ export {
   type QuoteExecutor,
   type BotEngineDeps,
 } from "./engine.ts";
+
+export {
+  scorePair,
+  rankCandidates,
+  SCOUT_WEIGHTS,
+  SCOUT_TARGETS,
+  SCOUT_WEIGHTS_NOTE,
+  SCOUT_WEIGHT_SUM,
+  type ScoutFeatures,
+  type ScoutScoreResult,
+} from "./scoutScore.ts";
+
