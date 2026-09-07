@@ -7,7 +7,7 @@ import { useEstimate } from "../lib/useEstimate";
 import { fmtUsd, fmtCpm, fmtX, fmtPct } from "../lib/format";
 import { Segmented } from "./Segmented";
 import { MarketSelect } from "./MarketSelect";
-import { PairScoutPanel } from "./PairScoutPanel";
+import { PairScoutPanel, type ScoutSelectPayload } from "./PairScoutPanel";
 import { clsx } from "./clsx";
 
 const STEPS = [
@@ -224,12 +224,33 @@ export function SetupForm({ connected, onStart, onNeedKey, startError }: Props) 
           <PairScoutPanel
             connected={connected}
             selected={market}
-            onSelect={(symbol) => select({ market: symbol })}
+            onSelect={(payload: ScoutSelectPayload) => {
+              const s = payload.suggestions;
+              select({
+                market: payload.market,
+                mode: s.mode,
+                bias: s.bias,
+                referenceMode: s.referenceMode,
+                leverage: s.leverage,
+                stopLossPercent: s.stopLossPercent,
+                // Always set — clear prior scout/manual override when omitted.
+                inventoryCapFraction: s.inventoryCapFraction,
+                // Clear advanced overrides so mode defaults apply cleanly.
+                spreadBps: undefined,
+                levels: undefined,
+                refreshMs: undefined,
+                requoteTolTicks: undefined,
+              });
+            }}
           />
           <div className="mt-4 border-t border-line pt-3">
             <div className="mb-1.5 text-2xs font-semibold uppercase tracking-wider text-ink-faint">
               Or pick manually
             </div>
+            <p className="mb-1.5 text-[10px] leading-snug text-ink-faint">
+              Manual pick sets the market only — keeps your Mode / bias / capital
+              choices (no scout suggestions forced).
+            </p>
             <MarketSelect
               markets={markets}
               value={market}

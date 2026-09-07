@@ -92,3 +92,12 @@ export {
   type ScoutScoreResult,
 } from "./scoutScore.ts";
 
+export {
+  suggestMmSettings,
+  suggestMmSettingsFromCandidate,
+  featuresFromScoutMetrics,
+  SCOUT_SUGGESTIONS_NOTE,
+  type ScoutSuggestedSettings,
+  type ScoutMetricsBag,
+} from "./scoutSuggestions.ts";
+

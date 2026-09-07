@@ -1,14 +1,24 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ScoutCandidate, ScoutProgress, ScoutResult } from "@charmonium/shared";
+import {
+  suggestMmSettingsFromCandidate,
+  type ScoutSuggestedSettings,
+} from "@charmonium/core/scoutSuggestions";
 import { api } from "../lib/api";
 import { clsx } from "./clsx";
+
+export type ScoutSelectPayload = {
+  market: string;
+  suggestions: ScoutSuggestedSettings;
+};
 
 interface Props {
   connected: boolean;
   selected?: string;
-  onSelect: (market: string) => void;
+  /** Called when user Selects a scout-ranked pair (includes suggested MM settings). */
+  onSelect: (payload: ScoutSelectPayload) => void;
 }
 
 export function PairScoutPanel({ connected, selected, onSelect }: Props) {
@@ -95,7 +105,7 @@ export function PairScoutPanel({ connected, selected, onSelect }: Props) {
           <h1 className="mb-1 text-base font-semibold text-ink">Pair Scout</h1>
           <p className="text-2xs text-ink-dim">
             Ranks top ~10 pairs by volume + book health + vol + MM risk. Select one to
-            continue the existing start flow.
+            prefill suggested mode/bias/defaults into the start flow (editable).
           </p>
         </div>
         <button
@@ -170,11 +180,23 @@ export function PairScoutPanel({ connected, selected, onSelect }: Props) {
                 onToggle={() =>
                   setExpanded((x) => (x === c.market ? null : c.market))
                 }
-                onSelect={() => onSelect(c.market)}
+                onSelect={() =>
+                  onSelect({
+                    market: c.market,
+                    suggestions: suggestMmSettingsFromCandidate({
+                      market: c.market,
+                      metrics: c.metrics as Record<string, unknown>,
+                    }),
+                  })
+                }
               />
             ))}
           </ul>
           <p className="text-[10px] leading-snug text-ink-faint">{result.weightsNote}</p>
+          <p className="text-[10px] leading-snug text-ink-faint">
+            Suggested chips are desk heuristics from scout metrics (editable on Select).
+            Manual market pick does not force them.
+          </p>
         </div>
       )}
     </div>
@@ -194,6 +216,15 @@ function ScoutRow({
   onToggle: () => void;
   onSelect: () => void;
 }) {
+  const suggestions = useMemo(
+    () =>
+      suggestMmSettingsFromCandidate({
+        market: c.market,
+        metrics: c.metrics as Record<string, unknown>,
+      }),
+    [c.market, c.metrics],
+  );
+
   const scoreTone =
     c.score >= 75 ? "text-mint" : c.score >= 55 ? "text-blue" : "text-amber-300";
   return (
@@ -238,8 +269,62 @@ function ScoutRow({
           {selected ? "Selected" : "Select"}
         </button>
       </div>
+
+      <div className="flex flex-wrap gap-1 px-2.5 pb-2">
+        <SuggestChip
+          label="Mode"
+          value={cap(suggestions.mode)}
+          title={suggestions.reasons.mode}
+          tone={
+            suggestions.mode === "aggressive"
+              ? "rose"
+              : suggestions.mode === "passive"
+                ? "amber"
+                : "blue"
+          }
+        />
+        <SuggestChip
+          label="Bias"
+          value={cap(suggestions.bias)}
+          title={suggestions.reasons.bias}
+          tone={
+            suggestions.bias === "long"
+              ? "mint"
+              : suggestions.bias === "short"
+                ? "rose"
+                : "neutral"
+          }
+        />
+        <SuggestChip
+          label="Ref"
+          value={cap(suggestions.referenceMode)}
+          title={suggestions.reasons.referenceMode}
+        />
+        <SuggestChip
+          label="Lev"
+          value={`${suggestions.leverage}×`}
+          title={suggestions.reasons.leverage}
+        />
+        <SuggestChip
+          label="SL"
+          value={`${suggestions.stopLossPercent}%`}
+          title={suggestions.reasons.stopLossPercent}
+        />
+      </div>
+
       {expanded && (
         <div className="border-t border-line px-2.5 py-2">
+          <div className="mb-2 rounded border border-line/80 bg-charcoal-900/50 px-2 py-1.5 text-[10px] leading-snug text-ink-dim">
+            <span className="font-semibold uppercase tracking-wider text-ink-faint">
+              Why suggested ·{" "}
+            </span>
+            {suggestions.reasons.mode}. {suggestions.reasons.bias}.{" "}
+            {suggestions.reasons.referenceMode}. {suggestions.reasons.leverage}.{" "}
+            {suggestions.reasons.stopLossPercent}
+            {suggestions.reasons.inventoryCapFraction
+              ? `. ${suggestions.reasons.inventoryCapFraction}`
+              : ""}
+          </div>
           <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
             {c.components.map((comp) => (
               <div
@@ -271,4 +356,43 @@ function ScoutRow({
       )}
     </li>
   );
+}
+
+function SuggestChip({
+  label,
+  value,
+  title,
+  tone = "neutral",
+}: {
+  label: string;
+  value: string;
+  title?: string;
+  tone?: "neutral" | "blue" | "mint" | "rose" | "amber";
+}) {
+  const toneCls =
+    tone === "blue"
+      ? "border-blue/40 text-blue"
+      : tone === "mint"
+        ? "border-mint/40 text-mint"
+        : tone === "rose"
+          ? "border-rose/40 text-rose"
+          : tone === "amber"
+            ? "border-amber-500/40 text-amber-200"
+            : "border-line text-ink-dim";
+  return (
+    <span
+      title={title}
+      className={clsx(
+        "inline-flex items-center gap-1 rounded border bg-charcoal-900/70 px-1.5 py-0.5 text-[10px] leading-none",
+        toneCls,
+      )}
+    >
+      <span className="uppercase tracking-wider text-ink-faint">{label}</span>
+      <span className="font-semibold">{value}</span>
+    </span>
+  );
+}
+
+function cap(s: string): string {
+  return s.length ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 }

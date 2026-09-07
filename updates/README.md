@@ -20,6 +20,7 @@ Every release that changes behavior **must**:
 
 | Version | Summary |
 |---------|---------|
+| [1.3.1](./1.3.1.md) | Scout suggested MM settings (mode/bias/defaults) per ranked pair |
 | [1.3.0](./1.3.0.md) | Pair Scout — rank top pairs (volume/book/vol/MM risk) for start flow |
 | [1.2.2](./1.2.2.md) | Arcus L2 book id/display-name match (fix silent no-quotes) |
 | [1.2.1](./1.2.1.md) | Dismiss sticky stop-loss / bot notice banner |
