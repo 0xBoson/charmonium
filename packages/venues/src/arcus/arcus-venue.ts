@@ -77,6 +77,9 @@ export class ArcusVenue implements Venue {
   private orderMarketIds = new Map<string, number>();
 
   private readonly bookCbs = new Map<string, Set<(u: BookUpdate) => void>>();
+  /** Rate-limit unresolved l2Orderbook miss warnings (ms since epoch). */
+  private bookMissLogAt = 0;
+  private static readonly BOOK_MISS_LOG_MS = 30_000;
   private readonly fillCbs = new Set<(f: Fill) => void>();
   private readonly positionCbs = new Set<(p: Position) => void>();
   private readonly orderCbs = new Set<(o: OpenOrder) => void>();
@@ -598,10 +601,16 @@ export class ArcusVenue implements Venue {
     switch (channel) {
       case "l2Orderbook":
       case "l2OrderbookUpdates": {
-        const market = String(msg.id ?? "");
-        const book = normalizeBook(market, (msg.contents ?? {}) as RawBookContents);
-        const set = this.bookCbs.get(market);
-        if (set) for (const cb of set) cb(book);
+        const { sets, displayMarket } = this.resolveBookListeners(msg.id);
+        const book = normalizeBook(
+          displayMarket,
+          (msg.contents ?? {}) as RawBookContents,
+        );
+        if (sets.length === 0) {
+          this.logBookMissOnce(msg.id);
+          break;
+        }
+        for (const set of sets) for (const cb of set) cb(book);
         break;
       }
       case "userFills": {
@@ -675,6 +684,64 @@ export class ArcusVenue implements Venue {
         break;
       }
     }
+  }
+
+  /**
+   * Resolve bookCbs for an Arcus l2 message id.
+   * Subscribe keys use display names (BTC-USD); channel_data may echo numeric marketId.
+   * Try the raw id, then marketsById / marketsBySymbol, and fan-out to every matching key.
+   */
+  private resolveBookListeners(msgId: string | number | undefined): {
+    sets: Array<Set<(u: BookUpdate) => void>>;
+    displayMarket: string;
+  } {
+    const raw = String(msgId ?? "");
+    const keys = new Set<string>();
+    if (raw) keys.add(raw);
+
+    let cached: CachedMarket | undefined;
+    if (raw !== "") {
+      const asNum = Number(raw);
+      if (Number.isFinite(asNum)) cached = this.marketsById.get(asNum);
+      if (!cached) cached = this.marketsBySymbol.get(raw);
+    }
+    if (cached) {
+      keys.add(cached.info.marketDisplayName);
+      keys.add(String(cached.info.marketId));
+    }
+
+    // Fan-out: any existing bookCbs key that matches resolved symbol or marketId.
+    for (const key of this.bookCbs.keys()) {
+      if (!cached) continue;
+      if (
+        key === cached.info.marketDisplayName ||
+        key === String(cached.info.marketId)
+      ) {
+        keys.add(key);
+      }
+    }
+
+    const seen = new Set<Set<(u: BookUpdate) => void>>();
+    const sets: Array<Set<(u: BookUpdate) => void>> = [];
+    for (const key of keys) {
+      const set = this.bookCbs.get(key);
+      if (set && set.size > 0 && !seen.has(set)) {
+        seen.add(set);
+        sets.push(set);
+      }
+    }
+
+    const displayMarket = cached?.info.marketDisplayName ?? raw;
+    return { sets, displayMarket };
+  }
+
+  private logBookMissOnce(msgId: string | number | undefined): void {
+    const now = Date.now();
+    if (now - this.bookMissLogAt < ArcusVenue.BOOK_MISS_LOG_MS) return;
+    this.bookMissLogAt = now;
+    console.warn(
+      `[arcus] l2Orderbook id=${String(msgId ?? "")} had no bookCbs listeners (unresolved or empty)`,
+    );
   }
 
   private fillDedupeKey(fill: Fill): string {
