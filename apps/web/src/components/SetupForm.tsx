@@ -12,8 +12,8 @@ import { clsx } from "./clsx";
 
 const STEPS = [
   { id: "venue", label: "Venue" },
-  { id: "mode", label: "Mode" },
   { id: "pair", label: "Scout" },
+  { id: "mode", label: "Mode" },
   { id: "capital", label: "Capital" },
   { id: "review", label: "Review" },
 ] as const;
@@ -195,29 +195,6 @@ export function SetupForm({ connected, onStart, onNeedKey, startError }: Props) 
         </div>
       )}
 
-      {/* STEP: Mode + bias */}
-      {step === "mode" && (
-        <div>
-          <h1 className="mb-1 text-base font-semibold text-ink">Participation mode</h1>
-          <p className="mb-3 text-2xs text-ink-dim">{modeExplain}</p>
-          <Segmented
-            ariaLabel="Execution mode"
-            options={MODES.map((m) => ({ ...m, tone: "neutral" as const }))}
-            value={mode}
-            onChange={(v) => select({ mode: v })}
-          />
-          <div className="mt-4">
-            <div className="mb-1.5 text-xs font-semibold text-ink">Directional bias</div>
-            <Segmented
-              ariaLabel="Directional bias"
-              options={BIASES}
-              value={bias}
-              onChange={(v) => select({ bias: v })}
-            />
-          </div>
-        </div>
-      )}
-
       {/* STEP: Pair Scout */}
       {step === "pair" && (
         <div>
@@ -241,6 +218,7 @@ export function SetupForm({ connected, onStart, onNeedKey, startError }: Props) 
                 refreshMs: undefined,
                 requoteTolTicks: undefined,
               });
+              setStep("mode");
             }}
           />
           <div className="mt-4 border-t border-line pt-3">
@@ -248,8 +226,8 @@ export function SetupForm({ connected, onStart, onNeedKey, startError }: Props) 
               Or pick manually
             </div>
             <p className="mb-1.5 text-[10px] leading-snug text-ink-faint">
-              Manual pick sets the market only — keeps your Mode / bias / capital
-              choices (no scout suggestions forced).
+              Manual pick sets the market only — Mode / bias on the next step
+              stay at your current values (no scout suggestions forced).
             </p>
             <MarketSelect
               markets={markets}
@@ -266,6 +244,33 @@ export function SetupForm({ connected, onStart, onNeedKey, startError }: Props) 
                 <Stat label="Max lev" value={`${mkt.maxLeverage}×`} />
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* STEP: Mode + bias */}
+      {step === "mode" && (
+        <div>
+          <h1 className="mb-1 text-base font-semibold text-ink">Participation mode</h1>
+          <p className="mb-3 text-2xs text-ink-dim">
+            Prefills from Scout when you selected a ranked pair — change anything.
+            {" "}
+            {modeExplain}
+          </p>
+          <Segmented
+            ariaLabel="Execution mode"
+            options={MODES.map((m) => ({ ...m, tone: "neutral" as const }))}
+            value={mode}
+            onChange={(v) => select({ mode: v })}
+          />
+          <div className="mt-4">
+            <div className="mb-1.5 text-xs font-semibold text-ink">Directional bias</div>
+            <Segmented
+              ariaLabel="Directional bias"
+              options={BIASES}
+              value={bias}
+              onChange={(v) => select({ bias: v })}
+            />
           </div>
         </div>
       )}
